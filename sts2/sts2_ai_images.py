@@ -1,20 +1,10 @@
-import io
-
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageDraw
 
 from .sts2_spirenet import MIN_COLORLESS_OFFERS
 
-from .sts2_stats_images import ACCENT, BG, BG_HDR, SUB, TEXT, _buf, _load_font, _truncate_text
+from .sts2_stats_images import ACCENT, BG, BG_HDR, SUB, TEXT, _buf, _load_font
 
-# Keep rarity on the art and name; the percentage colour always denotes the tier.
-RARITY_STYLES = {
-    "common": ("普通", "#EBEFF8"),
-    "uncommon": ("罕见", "#78B8FF"),
-    "rare": ("稀有", "#FFD16B"),
-    "basic": ("基础", "#C4C9D5"),
-    "shop": ("商店", "#8ADBC4"),
-    "ancient": ("先古", "#D9B6FF"),
-}
+from .sts2_stats_images import draw_rank_tile
 
 
 def render_ai_table(label, act, descending, rows, starters, data, *, colorless_shop=False):
@@ -62,26 +52,7 @@ def render_ai_table(label, act, descending, rows, starters, data, *, colorless_s
             top = y + i // cols * row_h
             cx = x + (step - 6) // 2
             draw.rounded_rectangle((x, top, x+step-6, top+row_h-6), 8, fill=BG_HDR)
-            if row.get("icon"):
-                try:
-                    with Image.open(io.BytesIO(row["icon"])) as art:
-                        if relic:
-                            thumb = ImageOps.contain(art.convert("RGBA"), (60, 59))
-                            image.paste(thumb, (cx + 18 - thumb.width // 2, top+12), thumb)
-                        else:
-                            thumb = ImageOps.fit(art.convert("RGB"), (126, 65))
-                            image.paste(thumb, (x+5, top+5))
-                except (OSError, ValueError):
-                    pass
-            rarity = str(row.get("rarity") or "").lower()
-            badge, ink = RARITY_STYLES.get(rarity, ("", TEXT))
-            badge = row.get("badge") or badge
-            if badge:
-                right = x + 15 + int(draw.textlength(badge, font=note))
-                draw.rounded_rectangle((x+4, top+4, right, top+28), 5, fill=ink, outline=BG)
-                draw.text(((x+4+right)//2, top+16), badge, font=note, anchor="mm", fill=BG)
-            title = _truncate_text(draw, row["name"], small, step-10)
-            draw.text((cx, top+84), title, font=small, anchor="mm", fill=ink)
+            draw_rank_tile(image, draw, x, top, row, relic, small, note)
             if name == "初始":
                 main = f"保留 {row['retention']:.1%}"
                 detail = f"升级 {row['upgrade']:.1%}"

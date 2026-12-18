@@ -1279,7 +1279,7 @@ class Sts2StatsPlugin(Star):
                 title_icon=icon,
             ))
 
-        bundle = await asyncio.to_thread(render_sts2_power_table_bundle, images, direction="horizontal")
+        bundle = await asyncio.to_thread(render_sts2_power_table_bundle, images, direction="grid")
         path = STS2_IMAGES_DIR / f"sts2_{scope_slug}_power_table.png"
         await save_png(path, bundle)
         yield event.chain_result([Comp.Image.fromFileSystem(str(path))])
@@ -1482,10 +1482,18 @@ class Sts2StatsPlugin(Star):
         if not rows:
             yield event.plain_result(f"暂无「{label}」胜率排行数据。")
             return
-        if scope == "relics":
-            icons = await self._sts2_icons([entity_map[str(row["id"])] for row in rows])
+        items = []
+        for row in rows:
+            entity = entity_map[str(row["id"])]
+            row["rarity"] = entity.get("rarity_key") or entity.get("rarity")
+            items.append(dict(id=row["id"], image_url=entity.get("image_url"))
+                         if scope != "relics" else entity)
+        try:
+            icons = await asyncio.wait_for(self._sts2_icons(items), timeout=30)
             for row, icon in zip(rows, icons):
                 row["icon"] = icon
+        except Exception as exc:
+            logger.warning(f"社区榜图标暂不可用: {exc!r}")
         if total_rows > len(rows):
             footnote = f"{footnote}；符合条件 {total_rows} 张，显示前 {len(rows)} 张"
         else:

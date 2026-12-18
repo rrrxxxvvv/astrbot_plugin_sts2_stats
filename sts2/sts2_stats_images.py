@@ -3,7 +3,7 @@ from __future__ import annotations
 import io
 from typing import Any
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 
 from .image_utils import _load_font, _open_icon, _truncate_text
 
@@ -80,59 +80,6 @@ def _tier(score: object) -> str:
     return "F"
 
 
-def _row_name_color(row: dict[str, Any]) -> tuple[int, int, int]:
-    value = row.get("name_color")
-    if isinstance(value, (list, tuple)) and len(value) == 3:
-        try:
-            return tuple(max(0, min(255, int(v))) for v in value)
-        except (TypeError, ValueError):
-            pass
-    return TEXT
-
-
-def _draw_rank_bar(
-    draw: ImageDraw.ImageDraw,
-    x0: int,
-    y0: int,
-    width: int,
-    y1: int,
-    card_type: object,
-) -> None:
-    if width <= 0 or y1 <= y0:
-        return
-    kind = str(card_type or "").lower()
-    x1 = x0 + width
-    height = y1 - y0
-    if kind == "attack":
-        tip = min(9, max(4, width // 4))
-        points = [(x0, y0), (x1 - tip, y0), (x1, y0 + height // 2), (x1 - tip, y1), (x0, y1)]
-        draw.line(
-            points + [points[0]],
-            fill=RANK_BAR,
-            width=2,
-            joint="curve",
-        )
-    elif kind == "skill":
-        draw.rectangle([(x0, y0), (x1, y1)], outline=RANK_BAR, width=2)
-    elif kind == "power":
-        radius = max(3, height // 2)
-        cap_left = max(x0, x1 - height)
-        cap_center_x = max(x0, x1 - radius)
-        draw.line([(x0, y0), (cap_center_x, y0)], fill=RANK_BAR, width=2)
-        draw.arc([(cap_left, y0), (x1, y1)], start=-90, end=90, fill=RANK_BAR, width=2)
-        draw.line([(cap_center_x, y1), (x0, y1), (x0, y0)], fill=RANK_BAR, width=2)
-    elif kind in {"unframed", "curse", "status", "event"}:
-        mid_y = (y0 + y1) // 2
-        draw.rounded_rectangle([(x0, mid_y - 2), (x1, mid_y + 2)], radius=2, fill=RANK_BAR)
-    elif card_type:
-        draw.polygon(
-            [(x0, y0), (x1, y0), (x1, y1), (x0, y1)],
-            fill=RANK_BAR,
-        )
-    else:
-        draw.rounded_rectangle([(x0, y0), (x1, y1)], radius=max(3, height // 2), fill=RANK_BAR)
-
-
 def render_sts2_winrate(
     *,
     item: dict[str, Any],
@@ -193,6 +140,45 @@ def render_sts2_winrate(
     return _buf(img)
 
 
+# Keep rarity on the art and name; the percentage colour always denotes the tier.
+RARITY_STYLES = {
+    "common": ("普通", "#EBEFF8"),
+    "uncommon": ("罕见", "#78B8FF"),
+    "rare": ("稀有", "#FFD16B"),
+    "basic": ("基础", "#C4C9D5"),
+    "shop": ("商店", "#8ADBC4"),
+    "ancient": ("先古", "#D9B6FF"),
+}
+
+
+def draw_rank_tile(image, draw, x, top, row, relic, small, note):
+    step = 142
+    cx = x + 68
+    if row.get("icon"):
+        try:
+            with Image.open(io.BytesIO(row["icon"])) as art:
+                if relic:
+                    thumb = ImageOps.contain(art.convert("RGBA"), (60, 59))
+                    image.paste(thumb, (cx + 18 - thumb.width // 2, top+12), thumb)
+                else:
+                    thumb = ImageOps.fit(art.convert("RGB"), (126, 65))
+                    image.paste(thumb, (x+5, top+5))
+        except (OSError, ValueError):
+            pass
+    rarity = str(row.get("rarity") or "").lower()
+    badge, ink = RARITY_STYLES.get(rarity, ("", TEXT))
+    badge = row.get("badge") or badge
+    if not badge and rarity in {"普通", "罕见", "稀有", "基础", "先古", "商店"}:
+        badge, ink = next(style for style in RARITY_STYLES.values() if style[0] == rarity)
+    if badge:
+        badge = _truncate_text(draw, badge, note, 78)
+    if badge:
+        right = x + 15 + int(draw.textlength(badge, font=note))
+        draw.rounded_rectangle((x+4, top+4, right, top+28), 5, fill=ink, outline=BG)
+        draw.text(((x+4+right)//2, top+16), badge, font=note, anchor="mm", fill=BG)
+    title = _truncate_text(draw, row["name"], small, step-10)
+    draw.text((cx, top+84), title, font=small, anchor="mm", fill=ink)
+
 def render_sts2_card_power_table(
     *,
     title: str = "从夯到拉",
@@ -203,142 +189,49 @@ def render_sts2_card_power_table(
     footnote: str = "数据来源：Spire Codex runs/metrics；按当前 bracket 统计",
     title_icon: bytes | None = None,
 ) -> bytes:
-    has_icons = any(row.get("icon") for row in rows)
-    has_card_types = any(row.get("card_type") for row in rows)
-    compact = len(rows) > 40
-    relic_grid = has_icons and compact
-    canvas_w = 1400 if relic_grid else 1180 if compact else W
-    f_t = _load_font(30)
-    f_b = _load_font(18 if compact else 21)
-    f_m = _load_font(15 if compact else 18)
-    f_s = _load_font(13 if compact else 15)
-    row_h = 31 if compact else 42
-    header_h = 138 if has_card_types else 116
-    foot_h = 34
-    columns = 2 if relic_grid else 1 if has_icons else 2 if compact else 1
-    per_col = (len(rows) + columns - 1) // columns
-    gutter = 28 if relic_grid else 18
-    col_w = (canvas_w - PAD * 2 - (gutter if columns == 2 else 0)) // columns
-    h = header_h + per_col * row_h + foot_h + 10
-    img = Image.new("RGB", (canvas_w, h), BG)
+    tiers = [("夯", "#FF8876"), ("顶级", "#FFB776"), ("人上人", "#F4D480"),
+             ("NPC", "#93D1BB"), ("拉完了", "#99B7E3")]
+    rates = sorted((float(r.get("win_rate") or 0) for r in rows), reverse=True)
+    bands = [[] for _ in tiers]
+    for row in rows:
+        pos = rates.index(float(row.get("win_rate") or 0))
+        bands[pos * 5 // len(rows)].append(row)
+    groups = [(t, g) for t, g in zip(tiers, bands) if g]
+    if title == "从拉到夯":
+        groups.reverse()
+    relic = "遗物" in subtitle
+    width = 1570
+    height = 210 + sum(((len(g)+9)//10)*156 + 12 for _, g in groups)
+    img = Image.new("RGB", (width, height), BG)
     draw = ImageDraw.Draw(img)
-
-    draw.rectangle([(0, 0), (canvas_w, header_h)], fill=BG_HDR)
-    draw.rectangle([(0, 0), (7, header_h)], fill=ACCENT)
-    title_x = PAD
+    big, medium, small, note = map(_load_font, (34, 24, 19, 16))
     if title_icon:
-        icon = _open_icon(title_icon, 44)
-        img.paste(icon, (PAD, 12), icon)
-        title_x += 56
-    draw.text((title_x, 12), f"{title} · {character_label}", fill=TEXT, font=f_t)
-    draw.text((PAD, 54), f"{subtitle} · {ascension_label}", fill=SUB, font=f_s)
-    if has_card_types:
-        legend_x = PAD
-        legend_y = 82
-        for type_key, label in (("attack", "攻击"), ("skill", "技能"), ("power", "能力")):
-            _draw_rank_bar(draw, legend_x, legend_y, 34, legend_y + 10, type_key)
-            draw.text((legend_x + 42, legend_y - 4), label, fill=DIM, font=f_s)
-            legend_x += 106
-
-    def draw_column_header(x0: int, x1: int) -> None:
-        label_y = header_h - 25
-        draw.text((x0, label_y), "排名", fill=DIM, font=f_s)
-        icon_size = 24 if compact else 30
-        icon_x = x0 + (78 if compact else 88)
-        name_x = icon_x + icon_size + 8 if has_icons else x0 + (110 if compact else 126)
-        draw.text((name_x, label_y), "名称", fill=DIM, font=f_s)
-        if compact:
-            stat_x = x1 - (208 if has_icons else 170)
-            sample_x = stat_x + (64 if has_icons else 70)
-            pick_x = x1 - (74 if has_icons else 56)
-            group_x = stat_x - (160 if has_icons else 82)
-            draw.text((group_x, label_y), "类别", fill=DIM, font=f_s)
-            draw.text((stat_x, label_y), "胜率", fill=DIM, font=f_s)
-            draw.text((sample_x, label_y), "样本", fill=DIM, font=f_s)
-            draw.text((pick_x, label_y), "选取", fill=DIM, font=f_s)
-        else:
-            stat_x = 390 if has_icons else 360
-            draw.text((stat_x - 92, label_y), "类别", fill=DIM, font=f_s)
-            draw.text((stat_x, label_y), "胜率", fill=DIM, font=f_s)
-            draw.text((stat_x + 130, label_y), "样本", fill=DIM, font=f_s)
-            draw.text((stat_x + 260, label_y), "选取", fill=DIM, font=f_s)
-
-    for col in range(columns):
-        hx0 = PAD + col * (col_w + gutter)
-        draw_column_header(hx0, hx0 + col_w)
-    draw.line([(PAD, header_h - 6), (canvas_w - PAD, header_h - 6)], fill=SEP)
-
-    max_wr = max((float(r.get("win_rate") or 0) for r in rows), default=1.0) or 1.0
-    min_wr = min((float(r.get("win_rate") or 0) for r in rows), default=0.0)
-    span = max(1.0, max_wr - min_wr)
-    for idx, row in enumerate(rows, 1):
-        col = (idx - 1) // per_col
-        pos = (idx - 1) % per_col
-        x0 = PAD + col * (col_w + gutter)
-        x1 = x0 + col_w
-        y = header_h + pos * row_h
-        draw.rectangle([(x0 - 8, y), (x1 + 8, y + row_h)], fill=BG if pos % 2 == 0 else ROW)
-        wr = float(row.get("win_rate") or 0)
-        ratio = (wr - min_wr) / span
-        max_bar_w = 82 if compact else 190
-        rank_min_w = 52 if relic_grid else 38
-        bar_w = max(rank_min_w, int(max_bar_w * ratio))
-        base_bar_h = 13 if compact else 18
-        bar_h = max(base_bar_h + 1, round(base_bar_h * 1.5))
-        bar_y0 = y + (row_h - bar_h) // 2
-        bar_y1 = bar_y0 + bar_h
-        _draw_rank_bar(draw, x0, bar_y0, bar_w, bar_y1, row.get("card_type"))
-        rank_text = f"{idx:02d}" if idx < 100 else str(idx)
-        draw.text((x0, y + (8 if compact else 10)), rank_text, fill=TEXT, font=f_s)
-
-        icon_size = 24 if compact else 30
-        icon_x = x0 + (78 if compact else 88)
-        icon_y = y + (3 if compact else 6)
-        if row.get("icon"):
-            icon = _open_icon(row.get("icon"), icon_size)
-            img.paste(icon, (icon_x, icon_y), icon)
-
-        name_x = x0 + (110 if compact else 126)
-        if has_icons:
-            name_x = icon_x + icon_size + 8
-        group = str(row.get("group") or "")
-        if compact:
-            stat_x = x1 - (208 if has_icons else 170)
-            sample_x = stat_x + (64 if has_icons else 70)
-            pick_x = x1 - (74 if has_icons else 56)
-            group_w = 150 if has_icons and group else 70 if "·" in group else 42 if group else 0
-            group_x = stat_x - (160 if has_icons else group_w + 10)
-            name_max_w = max(72, group_x - name_x - 12)
-            if has_icons:
-                name_max_w = max(86, int(name_max_w * 1.2))
-                name_max_w = min(name_max_w, max(86, group_x - name_x - 12))
-            name_fill = _row_name_color(row)
-            draw.text((name_x, y + 8), _truncate_text(draw, str(row.get("name") or row.get("id")), f_b, name_max_w), fill=name_fill, font=f_b)
-            if group:
-                draw.text((group_x, y + 10), _truncate_text(draw, group, f_s, group_w), fill=SUB, font=f_s)
-            draw.text((stat_x, y + 8), f"{wr:.1f}%", fill=ACCENT, font=f_m)
-            draw.text((sample_x, y + 9), _fmt_compact_int(row.get("picks")), fill=SUB, font=f_s)
-            draw.text((pick_x, y + 8), _fmt_pct(row.get("pick_rate")), fill=SUB, font=f_s)
-        else:
-            stat_x = 390 if has_icons else 360
-            group_w = 92 if "·" in group else 64 if group else 0
-            name_max_w = max(130, stat_x - name_x - group_w - 14)
-            name_fill = _row_name_color(row)
-            draw.text((name_x, y + 8), _truncate_text(draw, str(row.get("name") or row.get("id")), f_b, name_max_w), fill=name_fill, font=f_b)
-            if group:
-                draw.text((name_x + name_max_w + 6, y + 12), _truncate_text(draw, group, f_s, group_w), fill=SUB, font=f_s)
-            draw.text((stat_x, y + 10), f"胜率 {wr:.1f}%", fill=ACCENT, font=f_m)
-            draw.text((stat_x + 130, y + 11), f"样本 {_fmt_int(row.get('picks'))}", fill=SUB, font=f_s)
-            draw.text((stat_x + 260, y + 11), _fmt_pick_rate(row.get("pick_rate")), fill=SUB, font=f_s)
-        draw.line([(x0, y + row_h - 1), (x1, y + row_h - 1)], fill=SEP)
-
-    if columns == 2:
-        mid = PAD + col_w + gutter // 2
-        draw.line([(mid, header_h + 8), (mid, h - foot_h - 8)], fill=SEP)
-
-    draw.rectangle([(0, h - foot_h), (canvas_w, h)], fill=BG_HDR)
-    draw.text((PAD, h - 25), _truncate_text(draw, footnote, f_s, canvas_w - PAD * 2), fill=DIM, font=f_s)
-    draw.rectangle([(0, 0), (canvas_w - 1, h - 1)], outline=SEP, width=2)
+        icon = _open_icon(title_icon, 48)
+        img.paste(icon, (24, 12), icon)
+    draw.text((86 if title_icon else 26,15), f"{title}  /  {character_label}  ·  社区胜率",font=big,fill=TEXT)
+    draw.text((1544,40),f"{ascension_label}  ·  {len(rows)} 项",anchor="rm",font=medium,fill=ACCENT)
+    draw.text((26,72),f"{subtitle}    |    主数字为胜率，下方为样本数 / 选取率    |    按本榜胜率名次每 20% 一档，同胜率同档",font=small,fill=SUB)
+    draw.text((24,height-60),_truncate_text(draw,footnote,small,width-48),font=small,fill=SUB)
+    y = 118
+    rank = 0
+    for (name, color), group in groups:
+        h = ((len(group)+9)//10)*156
+        draw.rounded_rectangle((18,y,118,y+h-5),10,fill=color)
+        draw.text((68,y+h//2),name,font=medium,anchor="mm",fill=BG)
+        for i, row in enumerate(group):
+            x, top = 128+i%10*142, y+i//10*156
+            draw.rounded_rectangle((x,top,x+136,top+150),8,fill=BG_HDR)
+            tile = dict(row, name=row.get("name") or row.get("id") or "—")
+            if not tile.get("rarity"):
+                tile["badge"] = str(row.get("group") or "").strip("【】")
+            draw_rank_tile(img, draw, x, top, tile, relic, small, note)
+            rank += 1
+            draw.rounded_rectangle((x+96,top+4,x+132,top+26),4,fill=BG)
+            draw.text((x+114,top+15),str(rank),font=note,anchor="mm",fill=TEXT)
+            draw.text((x+68,top+111),_fmt_pct(row.get("win_rate")),font=small,anchor="mm",fill=color)
+            detail = _fmt_compact_int(row.get("picks"))+" / "+_fmt_pct(row.get("pick_rate"))
+            draw.text((x+68,top+135),detail,font=note,anchor="mm",fill=SUB)
+        y += h+12
     return _buf(img)
 
 
@@ -352,6 +245,19 @@ def render_sts2_power_table_bundle(images: list[bytes], *, direction: str = "ver
     if not opened:
         return _buf(Image.new("RGB", (W, 120), BG))
     gap = 10
+    if direction == "grid":
+        pairs = [opened[i:i+2] for i in range(0,len(opened),2)]
+        width = max(sum(im.width for im in pair)+gap*(len(pair)-1) for pair in pairs)
+        height = sum(max(im.height for im in pair)+gap for pair in pairs)-gap
+        out = Image.new("RGB",(width,height),BG)
+        y = 0
+        for pair in pairs:
+            x = 0
+            for im in pair:
+                out.paste(im,(x,y))
+                x += im.width+gap
+            y += max(im.height for im in pair)+gap
+        return _buf(out)
     if direction == "horizontal":
         width = sum(img.width for img in opened) + gap * (len(opened) - 1)
         height = max(img.height for img in opened)
