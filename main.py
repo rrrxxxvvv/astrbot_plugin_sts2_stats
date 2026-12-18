@@ -14,6 +14,8 @@ from astrbot.api.star import Context, Star
 from .sts2.image_utils import configure_cjk_font, ensure_cjk_font
 from .sts2.paths import DATA_DIR
 
+from .sts2.sts2_spirenet import ranking
+from .sts2.sts2_ai_images import render_ai_table
 from .sts2.image_utils import download_icon, save_png
 from .sts2.paths import STS2_IMAGE_CACHE_DIR, STS2_IMAGES_DIR
 from .sts2.sts2_client import (
@@ -98,6 +100,10 @@ _CHARACTER_ALIASES = {
     "the regent": ("regent", "储君"),
     "the necrobinder": ("necrobinder", "骨妹"),
     "the defect": ("defect", "鸡煲"),
+    "愚者": ("fool", "愚者"),
+    "奶龙": ("fool", "愚者"),
+    "fool": ("fool", "愚者"),
+    "the fool": ("fool", "愚者"),
 }
 _STS2_CHARACTER_ORDER = [
     ("ironclad", "战士"),
@@ -105,6 +111,7 @@ _STS2_CHARACTER_ORDER = [
     ("regent", "储君"),
     ("necrobinder", "骨妹"),
     ("defect", "鸡煲"),
+    ("fool", "愚者"),
 ]
 
 _COMMON_POWER_ALIASES = {
@@ -404,6 +411,7 @@ class Sts2StatsPlugin(Star):
         super().__init__(context)
         self.config = config
         self._sts2_client_obj = None
+        self._sts2_sync_task: asyncio.Task | None = None
         self._sts2_pending_choices: dict[str, dict] = {}
 
     def _cfg(self, key: str, default=None):
@@ -420,11 +428,87 @@ class Sts2StatsPlugin(Star):
             path.mkdir(parents=True, exist_ok=True)
         configure_cjk_font(str(self._cfg("cjk_font_path", "") or ""))
         await ensure_cjk_font(DATA_DIR)
+        if self._sts2_enabled() and (self._sts2_sync_task is None or self._sts2_sync_task.done()):
+            self._sts2_sync_task = asyncio.create_task(self._sts2_client().sync_loop())
 
     async def terminate(self):
+        if self._sts2_sync_task is not None:
+            self._sts2_sync_task.cancel()
+            await asyncio.gather(self._sts2_sync_task, return_exceptions=True)
+            self._sts2_sync_task = None
         if self._sts2_client_obj is not None:
             await self._sts2_client_obj.close()
         self._sts2_pending_choices.clear()
+
+    async def _ai_table(self, event, arg_text, descending):
+        if msg := self._sts2_guard_msg():
+            yield event.plain_result(msg)
+            return
+        cmd = "AI从夯到拉" if descending else "AI从拉到夯"
+        arg = self._sts2_full_arg_text(event, cmd, arg_text, "AI抓牌")
+        parts = arg.rsplit(maxsplit=1)
+        act = int(parts[-1]) if len(parts) == 2 and parts[-1] in ("1", "2", "3") else 0
+        name = (parts[0] if act else arg).strip().lower()
+        if name.startswith("先古 "):
+            name = name[3:].strip()
+        if name.endswith("遗物") and name[:-2].strip() in _ANCIENT_RELIC_SOURCE_ALIASES:
+            name = name[:-2].strip()
+        resolved = self._resolve_sts2_power_scope(name)
+        if name in {"商店", "商店遗物"}:
+            resolved = ("relics", "遗物", None)
+        if not resolved or resolved[0] not in {
+            "character", "colorless", "relics", "ancient_help", "ancient_source"
+        }:
+            yield event.plain_result(
+                f"用法：/{cmd} 角色或无色 [1|2|3]，例如 /{cmd} 奶龙 1\n"
+                f"/{cmd} 遗物（商店购买率）|先古|涅奥|欧洛巴斯|佩尔|特兹卡塔拉|诺奴佩普|坦克斯|瓦库|达弗"
+            )
+            return
+        kind, label, key = resolved
+        role = {"character": key, "colorless": "colorless", "relics": "shop"}.get(kind, "ancients")
+        source = key if kind == "ancient_source" else None
+        relic = role in ("shop", "ancients")
+        if relic and act:
+            yield event.plain_result(f"遗物只提供全局统计，请使用 /{cmd} {name}。")
+            return
+        client = self._sts2_client()
+        data = client.ai.data
+        rows, starters = ranking(data, role, act, descending, source)
+        if not rows:
+            yield event.plain_result(f"暂无{label}的 AI 样本，请稍后重试或发送 /尖塔刷新。")
+            return
+        if relic:
+            label = "遗物 · 商店购买率" if role == "shop" else f"{label}遗物 · 选取率"
+        try:
+            by_id = await client.ai_catalog(
+                "relics" if relic else "cards", [row["id"] for row in rows + starters]
+            )
+            items = []
+            for row in rows + starters:
+                card = by_id.get(row["id"], {})
+                # Snapshots created before rarity was stored still have card IDs.
+                if not row.get("rarity"):
+                    row["rarity"] = card.get("rarity_key")
+                items.append(dict(id=row["id"], image_url=card.get("image_url")))
+            icons = await asyncio.wait_for(self._sts2_icons(items), timeout=30)
+            for row, icon in zip(rows + starters, icons):
+                row["icon"] = icon
+        except Exception as exc:
+            logger.warning(f"[sts2_stats] AI 榜卡图暂不可用: {exc}")
+        png = await asyncio.to_thread(render_ai_table, label, act, descending, rows, starters, data)
+        path = STS2_IMAGES_DIR / f"ai_{source or role}_{act}_{int(descending)}.png"
+        await save_png(path, png)
+        yield event.chain_result([Comp.Image.fromFileSystem(str(path))])
+
+    @filter.command("AI从夯到拉", alias={"AI抓牌"})
+    async def sts2_ai_table(self, event: AstrMessageEvent, arg_text: str = "", act: str = ""):
+        async for ret in self._ai_table(event, f"{arg_text} {act}".strip(), True):
+            yield ret
+
+    @filter.command("AI从拉到夯")
+    async def sts2_ai_reverse(self, event: AstrMessageEvent, arg_text: str = "", act: str = ""):
+        async for ret in self._ai_table(event, f"{arg_text} {act}".strip(), False):
+            yield ret
 
     def _sts2_enabled(self) -> bool:
         return bool(self._cfg("sts2_enabled", True))
@@ -748,6 +832,8 @@ class Sts2StatsPlugin(Star):
                 logger.warning(f"[sts2_stats] 胜率数据拉取失败: {e}")
                 item["_sts2_winrate_error"] = True
         icon = await self._sts2_icon(item)
+        if type_key == "cards":
+            item = dict(item, _spirenet=self._sts2_client().ai.data)
         return await asyncio.to_thread(render_sts2_detail, item, type_key, icon)
 
     async def _sts2_send_detail(self, event: AstrMessageEvent, item: dict[str, Any]):
@@ -907,6 +993,8 @@ class Sts2StatsPlugin(Star):
             scope = "查询" if type_key is None else STS2_ENTITY_TYPES[type_key]["label"]
             yield event.plain_result(f"用法：/尖塔{scope} <关键词>")
             return
+        if type_key == "characters" and (character := self._resolve_sts2_character(query)):
+            query = character[0]
         multi_queries = self._sts2_multi_queries(query)
         if multi_queries:
             async for ret in self._sts2_query_multi_common(event, multi_queries, type_key):
@@ -1244,7 +1332,8 @@ class Sts2StatsPlugin(Star):
         arg = self._sts2_full_arg_text(event, command, arg_text)
         resolved = self._resolve_sts2_power_scope(arg)
         if not resolved:
-            yield event.plain_result(f"用法：/{command} 战士|猎人|储君|骨妹|鸡煲|通用|无色|诅咒|多人|遗物|涅奥|先古")
+            characters = "|".join(label for _, label in _STS2_CHARACTER_ORDER)
+            yield event.plain_result(f"用法：/{command} {characters}|通用|无色|诅咒|多人|遗物|涅奥|先古")
             return
         scope, label, character = resolved
         if scope == "ancient_help":
@@ -1515,12 +1604,15 @@ class Sts2StatsPlugin(Star):
         if msg := self._sts2_guard_msg():
             yield event.plain_result(msg)
             return
-        yield event.plain_result("正在刷新 Spire Codex 数据缓存，请稍候…")
+        client = self._sts2_client()
+        if client.refresh_lock.locked():
+            yield event.plain_result("尖塔数据正在同步，请稍后再试。")
+            return
+        yield event.plain_result("正在刷新基础数据、社区统计和 AI 数据，可能需要几分钟…")
         try:
-            data = await self._sts2_client().fetch_all(force=True)
+            status = await client.sync_sources(manual=True)
         except Exception as e:
             logger.error(f"[sts2_stats] 刷新失败: {e}", exc_info=True)
             yield event.plain_result(f"刷新失败：{e}")
             return
-        counts = "，".join(f"{STS2_ENTITY_TYPES[k]['label']}{len(v)}" for k, v in data.items())
-        yield event.plain_result(f"尖塔数据已刷新：{counts}")
+        yield event.plain_result(f"尖塔刷新结果：{status}")

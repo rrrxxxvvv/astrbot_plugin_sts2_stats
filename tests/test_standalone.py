@@ -1,4 +1,5 @@
 """Offline integration checks; no AstrBot installation or network required."""
+import asyncio
 import importlib
 import io
 import json
@@ -57,6 +58,9 @@ class Event:
     def plain_result(self, text):
         return text
 
+    def chain_result(self, parts):
+        return parts[0]
+
 
 class StandaloneTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
@@ -103,6 +107,102 @@ class StandaloneTests(unittest.IsolatedAsyncioTestCase):
         self.plugin._sts2_query_common = query
         self.assertEqual([r async for r in self.plugin.sts2_query(event, "愤怒")], ["ok"])
         self.assertEqual(captured, ["愤怒 打击"])
+
+    async def test_background_sync_lifecycle(self):
+        client = self.plugin._sts2_client()
+        client.sync_sources = AsyncMock(return_value="ok")
+        with patch.object(main, "ensure_cjk_font", AsyncMock()):
+            await self.plugin.initialize()
+            task = self.plugin._sts2_sync_task
+            await self.plugin.initialize()
+            await asyncio.sleep(0)
+            self.assertIs(task, self.plugin._sts2_sync_task)
+            client.sync_sources.assert_awaited_once_with(community=True)
+            await self.plugin.terminate()
+            self.assertTrue(task.cancelled())
+            self.plugin.config["sts2_enabled"] = False
+            await self.plugin.initialize()
+            self.assertIsNone(self.plugin._sts2_sync_task)
+
+    async def test_manual_refresh_preserves_ai_on_outage(self):
+        client = self.plugin._sts2_client()
+        before = client.ai.data
+        client.ai.refresh = AsyncMock(side_effect=TimeoutError())
+        client._get_session = AsyncMock()
+        client.fetch_all = AsyncMock(return_value={})
+        client.get_json = AsyncMock(return_value={"rows": [{"id": "ANGER"}]})
+        status = await client.sync_sources(manual=True)
+        self.assertIs(client.ai.data, before)
+        self.assertIn("AI 同步失败", status)
+        self.assertIn("社区统计 3/3", status)
+        client.fetch_all.assert_awaited_once_with(force=True)
+
+    async def test_fool_beta_fallback(self):
+        client = self.plugin._sts2_client()
+        base = {"id": "ANGER", "color": "ironclad"}
+        fool = {"id": "EXAMPLE", "color": "fool"}
+        client._fetch_entity_list = AsyncMock(side_effect=[[base], [base, fool], [fool]])
+        self.assertEqual(await client.fetch_list("cards"), [base, fool])
+        self.assertEqual(await client.fetch_list("cards"), [fool])
+        self.assertEqual(client._fetch_entity_list.await_count, 3)
+
+    async def test_ai_commands_offline(self):
+        self.assertEqual(self.plugin._resolve_sts2_power_scope("奶龙"), ("character", "愚者", "fool"))
+        client = self.plugin._sts2_client()
+        client.fetch_list = AsyncMock(side_effect=TimeoutError())
+        event = Event()
+        image_stub = types.SimpleNamespace(fromFileSystem=Path)
+        with patch.object(main.Comp, "Image", image_stub, create=True), patch.object(
+            main, "STS2_IMAGES_DIR", self.cache.parent
+        ):
+            for cmd, handler, suffix in (
+                ("/AI抓牌 奶龙 1", self.plugin.sts2_ai_table, "1_1"),
+                ("/AI从拉到夯 愚者", self.plugin.sts2_ai_reverse, "0_0"),
+            ):
+                event.message_str = cmd
+                result, = [r async for r in handler(event)]
+                self.assertEqual(result.name, f"ai_fool_{suffix}.png")
+                with Image.open(result) as image:
+                    image.verify()
+
+    async def test_ai_catalog_fills_only_missing_images(self):
+        client = self.plugin._sts2_client()
+        client.fetch_list = AsyncMock(return_value=[{"id": "A", "image_url": "stable"}])
+        client._fetch_entity_list = AsyncMock(return_value=[
+            {"id": key, "image_url": "beta"} for key in ("A", "B", "C")
+        ])
+        lookup = await client.ai_catalog("relics", ["A", "B"])
+        self.assertEqual(lookup["A"]["image_url"], "stable")
+        self.assertEqual(lookup["B"]["image_url"], "beta")
+        self.assertNotIn("C", lookup)
+        await client.ai_catalog("relics", ["A"])
+        client._fetch_entity_list.assert_awaited_once()
+
+    async def test_shared_ai_commands(self):
+        client = self.plugin._sts2_client()
+        client.fetch_list = AsyncMock(return_value=[])
+        client._fetch_entity_list = AsyncMock(return_value=[])
+        self.plugin._sts2_icons = AsyncMock(return_value=[])
+        event = Event()
+        with patch.object(main.Comp, "Image", types.SimpleNamespace(fromFileSystem=Path), create=True), patch.object(
+            main, "STS2_IMAGES_DIR", self.cache.parent
+        ):
+            for arg, key, kind in (
+                ("无色 2", "colorless_2", "cards"),
+                ("遗物", "shop_0", "relics"),
+                ("先古", "ancients_0", "relics"),
+                ("捏奥遗物", "neow_0", "relics"),
+                ("先古 达弗", "darv_0", "relics"),
+            ):
+                event.message_str = "/AI从拉到夯 " + arg
+                result, = [r async for r in self.plugin.sts2_ai_reverse(event)]
+                client.fetch_list.assert_awaited_with(kind)
+                self.assertEqual(result.name, f"ai_{key}_0.png")
+                with Image.open(result) as image:
+                    image.verify()
+            event.message_str = "/AI抓牌 遗物 2"
+            result, = [r async for r in self.plugin.sts2_ai_table(event)]
+            self.assertIn("只提供全局统计", result)
 
     async def test_disabled_shortcut(self):
         self.plugin.config = {"sts2_enabled": False}

@@ -6,6 +6,7 @@ from typing import Any
 from PIL import Image, ImageDraw
 
 from .image_utils import _load_font, _open_icon, _truncate_text, _wrap_text
+from .sts2_spirenet import load_snapshot
 from .sts2_client import STS2_ENTITY_TYPES, strip_sts2_markup
 
 W = 1080
@@ -299,6 +300,44 @@ def _upgrade_description(item: dict[str, Any]) -> str:
     return upgraded or summary
 
 
+def _ai_section(item, ai):
+    key = str(item.get("id") or "").upper().removeprefix("CARD.")
+    s = ai["starters"].get(key)
+    if s:
+        return "AI初始牌 · 全局", [
+            ("持有率", f"{s['hold']:.1%}", "终局至少有一张"),
+            ("升级率", f"{s['upgrade']:.1%}", ""),
+            ("均持有", f"{s['mean']:.2f} 张", f"张数保留比 {s['retention']:.1%}"),
+        ]
+    counts = ai["cards"].get(key, [(0, 0)] * 3)
+    return "AI选取率", [
+        (act, f"{p/n:.1%}" if n else "—", "")
+        for act, (p, n) in zip(("第一幕", "第二幕", "第三幕"), counts)
+    ]
+
+
+def _card_community_columns(stats: dict[str, Any]) -> list[tuple[str, str, str]]:
+    def pct(value: object) -> str:
+        try:
+            return f"{float(value):.1f}%"
+        except (TypeError, ValueError):
+            return "—"
+
+    by_mode = {
+        row.get("label"): row for row in stats.get("player_breakdown") or []
+        if isinstance(row, dict)
+    }
+    total = int(stats.get("sample_runs") or 0)
+    detail = f"胜局 {int(stats.get('wins') or 0):,}/{total:,}" if total else ""
+    columns = [("总体", pct(stats.get("win_rate")), detail)]
+    for key, name in (("SOLO", "单人"), ("P2", "双人")):
+        row = by_mode.get(key, {})
+        picks = int(row.get("picks") or 0)
+        detail = f"选取 {pct(row.get('pick_rate'))} · {picks:,} 局" if picks else ""
+        columns.append((name, pct(row.get("win_rate")) if picks else "—", detail))
+    return columns
+
+
 def _winrate_lines(item: dict[str, Any]) -> list[str]:
     if item.get("_sts2_winrate_error"):
         return ["胜率接口暂不可用；卡牌/遗物基础信息来自本地缓存。"]
@@ -374,7 +413,19 @@ def render_sts2_detail(item: dict[str, Any], type_key: str, icon_bytes: bytes | 
     desc_width = text_w if type_key == "cards" else W - PAD * 2
     desc_lines = _wrap_text(td, _description(item, type_key), f_m, desc_width)
     meta_lines = [x for x in _format_meta(item, type_key) if x]
-    winrate_lines = _winrate_lines(item)
+    winrate_lines = []
+    sections = []
+    if type_key == "cards":
+        stats = item.get("_sts2_winrate")
+        if item.get("_sts2_winrate_error"):
+            winrate_lines = ["胜率接口暂不可用。"]
+        elif isinstance(stats, dict):
+            title = f"社区胜率 · A{stats.get('ascension', 10)}"
+            sections.append((title, _card_community_columns(stats)))
+        ai = item.get("_spirenet") or load_snapshot()
+        sections.append(_ai_section(item, ai))
+    else:
+        winrate_lines = _winrate_lines(item)
     upgrade = _upgrade_description(item)
     upgrade_lines = _wrap_text(td, upgrade, f_s, W - PAD * 2) if upgrade else []
     header_h = 92
@@ -387,12 +438,16 @@ def render_sts2_detail(item: dict[str, Any], type_key: str, icon_bytes: bytes | 
     by += 42  # title
     by += 30 * min(len(meta_lines), 3)
     y = max(by + 14, header_h + 190)
-    if type_key != "cards":
+    if type_key == "cards":
+        y += 4
+    else:
         y = art_y + art_h + 30
     y += 20 + 34
     y += len(desc_lines) * 34
     if winrate_lines:
         y += 18 + 34 + len(winrate_lines) * 27
+    for _, columns in sections:
+        y += 18 + 34 + 32 + (24 if any(col[2] for col in columns) else 0)
     if upgrade_lines:
         y += 18 + 34 + len(upgrade_lines) * 27
     keywords = item.get("keywords") or []
@@ -443,6 +498,20 @@ def render_sts2_detail(item: dict[str, Any], type_key: str, icon_bytes: bytes | 
         for line in winrate_lines:
             draw.text((desc_x, y), _truncate_text(draw, line, f_s, W - desc_x - PAD), fill=SUB, font=f_s)
             y += 27
+    for title, columns in sections:
+        y += 18
+        draw.text((desc_x, y), title, fill=ACCENT, font=f_section)
+        y += 34
+        col_width = desc_width // 3
+        f_note = _load_font(16)
+        for i, (label, rate, note) in enumerate(columns):
+            col_x = desc_x + i * col_width
+            draw.text((col_x, y), label, fill=SUB, font=f_s)
+            draw.text((col_x + 74, y), rate, fill=TEXT, font=f_s)
+            if note:
+                note = _truncate_text(draw, note, f_note, col_width - 8)
+                draw.text((col_x, y + 30), note, fill=SUB, font=f_note)
+        y += 32 + (24 if any(col[2] for col in columns) else 0)
     if upgrade_lines:
         y += 18
         draw.text((desc_x, y), "强化后", fill=ACCENT, font=f_section)
@@ -456,7 +525,10 @@ def render_sts2_detail(item: dict[str, Any], type_key: str, icon_bytes: bytes | 
         draw.text((desc_x, y), "关键词：" + " / ".join(str(x) for x in keywords[:8]), fill=DIM, font=f_s)
         y += 28
 
-    _footer(draw, max(y + 20, art_bottom + 24), "数据来源：Spire Codex")
+    source = "数据来源：Spire Codex"
+    if type_key == "cards":
+        source += f" · SpireNet {ai['version']} · A10 普通 · 同步 {ai['updated']} 北京时间 · — 无样本"
+    _footer(draw, max(y + 20, art_bottom + 24), source)
     return _buf(img)
 
 
@@ -534,13 +606,17 @@ def render_sts2_overview() -> bytes:
         ("/尖塔药水 <名称>", "查询药水详情"),
         ("/尖塔事件 <名称>", "查询事件详情"),
         ("/尖塔能力 <名称>", "查询能力详情"),
-        ("/尖塔角色 <名称>", "查询角色初始信息"),
+        ("/尖塔角色 <名称>", "查询角色初始信息，例如 /尖塔角色 愚者"),
         ("/尖塔胜率 <卡/遗物>", "查询社区胜率、样本与单人/双人统计，默认 A10"),
         ("/从夯到拉 <范围>", "胜率降序：角色、通用、无色、诅咒、多人、遗物或先古来源"),
         ("/从拉到夯 <范围>", "按胜率从低到高生成排行图，范围同上"),
-        ("/尖塔选择 <序号>", "选择候选，别名 /选择；批量查询最多 6 项，以空格或逗号分隔"),
-        ("/尖塔刷新", "强制刷新 Spire Codex 本地缓存"),
-        ("/尖塔 reset", "清空数据缓存与选择状态，保留卡图缓存"),
+        ("/AI从夯到拉 <范围>", "角色或无色可指定幕数，例如 /AI抓牌 无色 2"),
+        ("/AI从夯到拉 遗物", "商店购买率：购买次数 / 买得起的上架次数"),
+        ("/AI从夯到拉 先古", "先古选取率，可指定来源，例如 /AI抓牌 捏奥遗物"),
+        ("/AI从拉到夯 <范围>", "按相同口径从低到高排列"),
+        ("/选择 <序号>", "选择候选并继续批量查询，别名 /尖塔选择、/尖塔选"),
+        ("/尖塔 reset", "清空图鉴和社区统计缓存与选择状态，保留卡图及 AI 快照"),
+        ("/尖塔刷新", "强制刷新基础数据、社区统计及 SpireNet 数据"),
     ]
     row_h = 38
     h = 92 + len(commands) * row_h + 50
@@ -554,5 +630,5 @@ def render_sts2_overview() -> bytes:
         draw.rectangle([(0, yy), (W, yy + row_h)], fill=BG if i % 2 == 0 else BG_ROW)
         draw.text((PAD, yy + 9), cmd, fill=ACCENT, font=f_cmd)
         draw.text((PAD + 220, yy + 11), _truncate_text(draw, desc, f_desc, W - PAD * 2 - 220), fill=SUB, font=f_desc)
-    _footer(draw, y + len(commands) * row_h + 8, "数据来源：Spire Codex · 使用本地缓存 · 社区样本仅供参考")
+    _footer(draw, y + len(commands) * row_h + 8, "社区统计每 12 小时更新 · SpireNet 每 6 小时同步")
     return _buf(img)

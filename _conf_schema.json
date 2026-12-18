@@ -31,7 +31,7 @@
   },
   "sts2_cache_ttl_hours": {
     "description": "数据缓存时间（小时）",
-    "hint": "全量数据本地缓存刷新周期，默认 120 小时。",
+    "hint": "图鉴缓存默认 120 小时，社区统计缓存最长 12 小时。SpireNet 每 6 小时自动同步。",
     "type": "int",
     "default": 120
   },

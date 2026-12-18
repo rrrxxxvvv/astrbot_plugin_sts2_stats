@@ -9,6 +9,7 @@ from typing import Any
 import aiohttp
 from astrbot.api import logger
 
+from .sts2_spirenet import SpireNet
 from .paths import STS2_CACHE_FILE
 from .utils import load_json, save_json
 
@@ -108,6 +109,8 @@ class SpireCodexClient:
         self._session: aiohttp.ClientSession | None = None
         self._last_request = 0.0
         self._request_lock = asyncio.Lock()
+        self.ai = SpireNet()
+        self.refresh_lock = asyncio.Lock()
         STS2_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
         self._cache: dict[str, Any] = load_json(STS2_CACHE_FILE, {})
 
@@ -139,9 +142,53 @@ class SpireCodexClient:
             self._last_request = time.monotonic()
 
     async def fetch_list(self, type_key: str, *, force: bool = False) -> list[dict[str, Any]]:
+        params = {"lang": self.lang}
+        items = await self._fetch_entity_list(type_key, type_key, params, force)
+        if type_key == "characters":
+            field, value = "id", "FOOL"
+        elif type_key == "cards":
+            field, value = "color", "fool"
+        else:
+            return items
+        if any(row.get(field) == value for row in items):
+            return items
+
+        # 愚者首发于测试分支，仅补充角色和专属卡牌。
+        beta_params = {**params, "channel": "beta"}
+        if type_key == "cards":
+            beta_params["color"] = value
+        try:
+            beta = await self._fetch_entity_list(
+                type_key, f"beta:fool:{self.lang}:{type_key}", beta_params, force
+            )
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
+            logger.warning(f"[sts2_stats] 愚者测试分支数据暂不可用: {exc}")
+            return items
+        known_ids = {row.get("id") for row in items}
+        return items + [row for row in beta if row.get(field) == value and row.get("id") not in known_ids]
+
+    async def ai_catalog(self, type_key, ids):
+        """Prefer stable art, filling gaps for newer SpireNet entities only."""
+        by_id = {row["id"]: row for row in await self.fetch_list(type_key)}
+        missing = {key for key in ids if not by_id.get(key, {}).get("image_url")}
+        if missing:
+            try:
+                beta = await self._fetch_entity_list(
+                    type_key, f"beta:ai:{self.lang}:{type_key}",
+                    {"lang": self.lang, "channel": "beta"}, False,
+                )
+                by_id.update({row["id"]: row for row in beta
+                              if row.get("id") in missing and row.get("image_url")})
+            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
+                logger.warning(f"[sts2_stats] AI 榜补充图标失败: {exc!r}")
+        return by_id
+
+    async def _fetch_entity_list(
+        self, type_key: str, cache_key: str, params: dict[str, str], force: bool
+    ) -> list[dict[str, Any]]:
         meta = STS2_ENTITY_TYPES[type_key]
         now = time.time()
-        cached = self._cache.get(type_key)
+        cached = self._cache.get(cache_key)
         if (
             not force
             and isinstance(cached, dict)
@@ -153,14 +200,14 @@ class SpireCodexClient:
         await self._throttle()
         session = await self._get_session()
         url = f"{self.base_url}/{meta['endpoint']}"
-        async with session.get(url, params={"lang": self.lang}) as resp:
+        async with session.get(url, params=params) as resp:
             resp.raise_for_status()
             data = await resp.json(content_type=None)
 
         items = data if isinstance(data, list) else data.get("value") or data.get("data") or []
         if not isinstance(items, list):
             items = []
-        self._cache[type_key] = {"fetched_at": now, "items": items}
+        self._cache[cache_key] = {"fetched_at": now, "items": items}
         save_json(STS2_CACHE_FILE, self._cache)
         return items
 
@@ -174,7 +221,7 @@ class SpireCodexClient:
         await self._throttle()
         session = await self._get_session()
         url = f"{self.base_url}/{path.lstrip('/')}"
-        request_timeout = aiohttp.ClientTimeout(total=timeout) if timeout else None
+        request_timeout = aiohttp.ClientTimeout(total=timeout or self.timeout)
         async with session.get(url, params=params or {}, timeout=request_timeout) as resp:
             resp.raise_for_status()
             return await resp.json(content_type=None)
@@ -221,7 +268,7 @@ class SpireCodexClient:
         stale_data = cached.get("data") if isinstance(cached, dict) and isinstance(cached.get("data"), dict) else None
         if (
             isinstance(cached, dict)
-            and now - float(cached.get("fetched_at") or 0) < self.ttl_seconds
+            and now - float(cached.get("fetched_at") or 0) < min(self.ttl_seconds, 12 * 3600)
             and isinstance(cached.get("data"), dict)
         ):
             return cached["data"]
@@ -251,7 +298,7 @@ class SpireCodexClient:
         stale_data = cached.get("data") if isinstance(cached, dict) and isinstance(cached.get("data"), dict) else None
         if (
             isinstance(cached, dict)
-            and now - float(cached.get("fetched_at") or 0) < self.ttl_seconds
+            and now - float(cached.get("fetched_at") or 0) < min(self.ttl_seconds, 12 * 3600)
             and isinstance(cached.get("data"), dict)
         ):
             return cached["data"]
@@ -286,7 +333,7 @@ class SpireCodexClient:
         stale_data = cached.get("data") if isinstance(cached, dict) and isinstance(cached.get("data"), dict) else None
         if (
             isinstance(cached, dict)
-            and now - float(cached.get("fetched_at") or 0) < self.ttl_seconds
+            and now - float(cached.get("fetched_at") or 0) < min(self.ttl_seconds, 12 * 3600)
             and isinstance(cached.get("data"), dict)
         ):
             return cached["data"]
@@ -440,6 +487,61 @@ class SpireCodexClient:
             "player_breakdown": player_breakdown,
             "all_ascension": all_stats,
         }
+
+    async def sync_sources(self, *, manual=False, community=True):
+        results = []
+        async with self.refresh_lock:
+            try:
+                data = await self.ai.refresh(await self._get_session())
+                results.append(f"AI {data['version']}，{len(data['starters'])} 张初始牌")
+            except Exception as exc:
+                logger.warning(f"[sts2_stats] SpireNet 同步失败: {exc!r}")
+                results.append("AI 同步失败，保留原数据")
+            if manual:
+                lists = await self.fetch_all(force=True)
+                results.append(f"基础数据 {sum(bool(v) for v in lists.values())}/{len(STS2_ENTITY_TYPES)} 类")
+            if community:
+                count, failed = await self.refresh_stats()
+                results.append(f"社区统计 {count - failed}/{count} 组")
+        return "；".join(results)
+
+    async def sync_loop(self):
+        community = True
+        while True:
+            start = time.monotonic()
+            try:
+                status = await self.sync_sources(community=community)
+                logger.info(f"[sts2_stats] 自动同步：{status}")
+            except Exception as exc:
+                logger.warning(f"[sts2_stats] 自动同步失败: {exc!r}")
+            community = not community
+            await asyncio.sleep(max(60, 6 * 3600 - (time.monotonic() - start)))
+
+    async def refresh_stats(self):
+        """Refresh known Codex statistics in one write, keeping failed entries."""
+        keys = {k for k in self._cache if k.startswith(("entity_stats:", "entity_scores:", "entity_metrics:"))}
+        keys.update(f"entity_metrics:cards:{b}:" for b in ("a10", "solo:a10", "2p:a10"))
+        failed = 0
+        for key in sorted(keys):
+            kind, entity, *args = key.split(":")
+            params = {}
+            path = f"/runs/{kind[7:]}/{entity}"
+            if kind == "entity_stats":
+                path += "/" + ":".join(args)
+            elif kind == "entity_metrics":
+                params = {"bracket": ":".join(args[:-1]), "character": args[-1]}
+            else:
+                params = {"character": args[0], "stat_filter": args[1]}
+            try:
+                data = await self.get_json(path, {k: v for k, v in params.items() if v})
+                if not isinstance(data, dict) or not data:
+                    raise ValueError("空统计响应")
+                self._cache[key] = {"fetched_at": time.time(), "data": data}
+            except Exception as exc:
+                failed += 1
+                logger.warning(f"[sts2_stats] {key}: {exc}")
+        save_json(STS2_CACHE_FILE, self._cache)
+        return len(keys), failed
 
     async def fetch_all(self, *, force: bool = False) -> dict[str, list[dict[str, Any]]]:
         result: dict[str, list[dict[str, Any]]] = {}

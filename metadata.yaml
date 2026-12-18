@@ -1,6 +1,6 @@
 name: astrbot_plugin_sts2_stats
 display_name: 尖塔统计
-desc: 杀戮尖塔2图鉴、卡牌与遗物社区胜率、角色及先古遗物排行，支持批量查询和图片展示。
-version: v1.0.0
+desc: 杀戮尖塔2图鉴、社区胜率、角色及先古遗物排行，支持 SpireNet AI 分幕选取率、初始牌统计与自动同步。
+version: v1.2.0
 author: rrrxxxvvv
 repo: https://github.com/rrrxxxvvv/astrbot_plugin_sts2_stats
