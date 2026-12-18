@@ -300,8 +300,7 @@ def _upgrade_description(item: dict[str, Any]) -> str:
     return upgraded or summary
 
 
-def _ai_section(item, ai):
-    key = str(item.get("id") or "").upper().removeprefix("CARD.")
+def _ai_section(key, ai):
     s = ai["starters"].get(key)
     if s:
         return "AI初始牌 · 全局", [
@@ -423,7 +422,16 @@ def render_sts2_detail(item: dict[str, Any], type_key: str, icon_bytes: bytes | 
             title = f"社区胜率 · A{stats.get('ascension', 10)}"
             sections.append((title, _card_community_columns(stats)))
         ai = item.get("_spirenet") or load_snapshot()
-        sections.append(_ai_section(item, ai))
+        key = str(item.get("id") or "").upper().removeprefix("CARD.")
+        card = ai.get("colorless", {}).get(key)
+        if card and "offered" in card:
+            bought, affordable = card["picked"], card["offered"]
+            sections.append(("AI 商店购买率 · 全三幕", [
+                ("购买率", f"{bought / affordable:.1%}" if affordable else "—", ""),
+                ("买下", f"{bought:,} 次", ""),
+                ("买得起", f"{affordable:,} 次", ""),
+            ]))
+        sections.append(_ai_section(key, ai))
     else:
         winrate_lines = _winrate_lines(item)
     upgrade = _upgrade_description(item)
@@ -610,7 +618,9 @@ def render_sts2_overview() -> bytes:
         ("/尖塔胜率 <卡/遗物>", "查询社区胜率、样本与单人/双人统计，默认 A10"),
         ("/从夯到拉 <范围>", "胜率降序：角色、通用、无色、诅咒、多人、遗物或先古来源"),
         ("/从拉到夯 <范围>", "按胜率从低到高生成排行图，范围同上"),
-        ("/AI从夯到拉 <范围>", "角色或无色可指定幕数，例如 /AI抓牌 无色 2"),
+        ("/AI从夯到拉 <角色>", "角色选取率，可指定幕数，例如 /AI抓牌 奶龙 1"),
+        ("/AI从夯到拉 无色", "无色牌商店购买率：买下次数 / 买得起的上架次数"),
+        ("/AI从夯到拉 无色抓牌", "奖励中出现满 10 次才排名，可指定幕数，例如 /AI抓牌 无色抓牌 2"),
         ("/AI从夯到拉 遗物", "商店购买率：购买次数 / 买得起的上架次数"),
         ("/AI从夯到拉 先古", "先古选取率，可指定来源，例如 /AI抓牌 捏奥遗物"),
         ("/AI从拉到夯 <范围>", "按相同口径从低到高排列"),

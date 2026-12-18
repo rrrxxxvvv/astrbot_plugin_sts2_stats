@@ -2,6 +2,8 @@ import io
 
 from PIL import Image, ImageDraw, ImageOps
 
+from .sts2_spirenet import MIN_COLORLESS_OFFERS
+
 from .sts2_stats_images import ACCENT, BG, BG_HDR, SUB, TEXT, _buf, _load_font, _truncate_text
 
 # Keep rarity on the art and name; the percentage colour always denotes the tier.
@@ -15,7 +17,7 @@ RARITY_STYLES = {
 }
 
 
-def render_ai_table(label, act, descending, rows, starters, data):
+def render_ai_table(label, act, descending, rows, starters, data, *, colorless_shop=False):
     """A variable number of rows per tier, with one independent starter strip."""
     tiers = [("夯", "#FF8876"), ("顶级", "#FFB776"), ("人上人", "#F4D480"),
              ("NPC", "#93D1BB"), ("拉完了", "#99B7E3")]
@@ -29,7 +31,7 @@ def render_ai_table(label, act, descending, rows, starters, data):
     if starters:
         bands.append(("初始", "#CAB5EA", starters))
     relic = bool(rows and rows[0].get("source"))
-    shop = relic and rows[0]["source"] == "shop"
+    shop = colorless_shop or (relic and rows[0]["source"] == "shop")
 
     cols, step, row_h, left = 10, 142, 156, 128
     width = left + cols * step + 22
@@ -42,9 +44,9 @@ def render_ai_table(label, act, descending, rows, starters, data):
     scope = f"第{act}幕" if act else "全三幕"
     metric = "选取率  ·  选取 / 出现"
     unit = "张"
-    if relic:
+    if relic or colorless_shop:
         scope = "六角色合计"
-        unit = "件"
+        unit = "件" if relic else "张"
         metric = "购买 / 买得起的上架次数" if shop else "选中 / 先古提供次数"
     draw.text((26, 15), f"{title}  /  {label}  ·  {scope}", font=big, fill=TEXT)
     draw.text((width-26, 40), f"A10 单人  ·  {len(rows)} {unit}", anchor="rm", font=medium, fill=ACCENT)
@@ -92,12 +94,14 @@ def render_ai_table(label, act, descending, rows, starters, data):
         y += band_h + 12
     if starters:
         footer = "初始按全局张数保留比降序排列（终局总张数 / 初始总张数，含复制及变牌），不参加分幕选取排名。"
+    elif colorless_shop:
+        footer = "无色牌仅统计商店中买得起的上架次数，不含抓牌奖励。查看奖励选取率：/AI抓牌 无色抓牌 [幕]"
     elif shop:
         footer = "仅统计商店中买得起的遗物，不含掉落和先古奖励。购买率不代表所有途径的获取率。"
     elif relic:
         footer = "角标标注先古来源。合并六角色的选择机会，不含商店购买及其他途径获得的遗物。"
     else:
-        footer = "无色牌合并六角色的选取与出现次数，不含商店购买。"
+        footer = f"无色牌合并六角色的奖励选取与出现次数，不含商店。当前范围内出现不足 {MIN_COLORLESS_OFFERS} 次的牌不排名。"
     if not starters and any(r["offered"] < 10 for r in rows):
         footer += "  橙色计数：样本不足 10 次。"
     draw.text((24, y), footer, font=small, fill=SUB)

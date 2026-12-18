@@ -14,6 +14,7 @@ COPIES = dict(zip(ROLES, [(5, 4), (5, 5), (4, 4), (4, 4), (4, 4), (5, 4)]))
 BASE = "https://spirenet.dev/data/"
 CACHE = DATA_DIR / "spirenet.json"
 SEED = CONFIG_DIR / "sts2_spirenet.json"
+MIN_COLORLESS_OFFERS = 10
 
 
 def _merge_relics(report, shop, ancients):
@@ -52,8 +53,20 @@ def build_snapshot(version, reports):
             raise ValueError(f"Invalid A10 report: {role}")
         pool = roles[role] = {}
         _merge_relics(report, shop, ancients)
+        has_shop = False
         for row in report["cards"]:
             key = row["id"]
+            # Shop decisions are independent of card rewards, including shop-only cards.
+            if row["pool"] == "COLORLESS_CARD_POOL":
+                bought, affordable = row["shop_bought"], row["shop_afford_offered"]
+                if not 0 <= bought <= affordable:
+                    raise ValueError(f"Invalid shop counts: {key}")
+                item = colorless.setdefault(key, dict(
+                    name=row["zh"], rarity=row.get("rarity"), picked=0, offered=0,
+                ))
+                item["picked"] += bought
+                item["offered"] += affordable
+                has_shop |= affordable > 0
             own = row["pool"] == role.upper() + "_CARD_POOL"
             if own and row["is_basic"]:
                 strikes, defends = COPIES[role]
@@ -73,12 +86,10 @@ def build_snapshot(version, reports):
                 dest[1] += offered
             if own:
                 pool[key] = dict(name=row["zh"], counts=pairs, rarity=row.get("rarity"))
-            elif row["pool"] == "COLORLESS_CARD_POOL":
-                colorless[key] = dict(name=row["zh"], rarity=row.get("rarity"))
+        if not has_shop:
+            raise ValueError(f"Missing colorless shop data: {role}")
         if len(pool) < 40 or sum(s["role"] == role for s in starters.values()) < 3:
             raise ValueError(f"Incomplete report: {role}")
-    if not colorless:
-        raise ValueError("Missing colorless data")
     return dict(version=version, cards=cards, roles=roles, starters=starters,
                 colorless=colorless, shop=shop, ancients=ancients,
                 updated=datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M"))
@@ -102,7 +113,8 @@ def load_snapshot():
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             if data["cards"] and data["starters"] and all(data["roles"][k] for k in ROLES):
-                if data.get("colorless") and data.get("shop") and data.get("ancients"):
+                if (data.get("colorless") and data.get("shop") and data.get("ancients")
+                        and all("offered" in c and "picked" in c for c in data["colorless"].values())):
                     return data
                 legacy = legacy or data
         except (OSError, ValueError, KeyError, TypeError):
@@ -136,25 +148,28 @@ class SpireNet:
 
 def ranking(data, role, act, descending, source=None):
     rows = []
-    if role in ("shop", "ancients"):
+    if role in ("shop", "ancients", "colorless"):
         if act:
-            raise ValueError("Relic reports have no per-act decision counts")
+            raise ValueError("Shop and ancient data have no per-act decision counts")
         for key, item in data.get(role, {}).items():
-            if source and item["source"] != source:
+            if source and item.get("source") != source:
                 continue
-            if item["offered"]:
+            if item.get("offered"):
                 rows.append(dict(id=key, rate=item["picked"] / item["offered"], **item))
         rows.sort(key=lambda row: (row["rate"], row["offered"]), reverse=descending)
         return rows, []
 
-    pool = data.get("colorless", {}) if role == "colorless" else data["roles"].get(role, {})
+    reward = role == "colorless_pick"
+    pool = data.get("colorless", {}) if reward else data["roles"].get(role, {})
     for key, card in pool.items():
-        counts = data["cards"][key] if role == "colorless" else card["counts"]
+        counts = data["cards"].get(key) if reward else card["counts"]
+        if not counts:
+            continue
         if act:
             picked, offered = counts[act - 1]
         else:
             picked, offered = map(sum, zip(*counts))
-        if offered:
+        if offered >= (MIN_COLORLESS_OFFERS if reward else 1):
             rows.append(dict(id=key, name=card["name"], rarity=card.get("rarity"), rate=picked / offered,
                              picked=picked, offered=offered))
     rows.sort(key=lambda row: (row["rate"], row["offered"]), reverse=descending)

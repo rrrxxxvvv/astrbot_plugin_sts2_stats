@@ -14,7 +14,7 @@ from astrbot.api.star import Context, Star
 from .sts2.image_utils import configure_cjk_font, ensure_cjk_font
 from .sts2.paths import DATA_DIR
 
-from .sts2.sts2_spirenet import ranking
+from .sts2.sts2_spirenet import MIN_COLORLESS_OFFERS, ranking
 from .sts2.sts2_ai_images import render_ai_table
 from .sts2.image_utils import download_icon, save_png
 from .sts2.paths import STS2_IMAGE_CACHE_DIR, STS2_IMAGES_DIR
@@ -454,19 +454,28 @@ class Sts2StatsPlugin(Star):
         if name.endswith("遗物") and name[:-2].strip() in _ANCIENT_RELIC_SOURCE_ALIASES:
             name = name[:-2].strip()
         resolved = self._resolve_sts2_power_scope(name)
+        if name in {"无色抓牌", "无色 抓牌"}:
+            resolved = ("colorless", "无色抓牌", None)
         if name in {"商店", "商店遗物"}:
             resolved = ("relics", "遗物", None)
         if not resolved or resolved[0] not in {
             "character", "colorless", "relics", "ancient_help", "ancient_source"
         }:
             yield event.plain_result(
-                f"用法：/{cmd} 角色或无色 [1|2|3]，例如 /{cmd} 奶龙 1\n"
+                f"用法：/{cmd} 角色或无色抓牌 [1|2|3]，例如 /{cmd} 奶龙 1\n"
+                f"/{cmd} 无色（商店购买率）\n"
                 f"/{cmd} 遗物（商店购买率）|先古|涅奥|欧洛巴斯|佩尔|特兹卡塔拉|诺奴佩普|坦克斯|瓦库|达弗"
             )
             return
         kind, label, key = resolved
         role = {"character": key, "colorless": "colorless", "relics": "shop"}.get(kind, "ancients")
         source = key if kind == "ancient_source" else None
+        if kind == "colorless":
+            # Preserve the old numbered shortcut: shop data has no act breakdown.
+            if act or label == "无色抓牌":
+                role, label = "colorless_pick", "无色抓牌"
+            else:
+                label = "无色 · 商店购买率"
         relic = role in ("shop", "ancients")
         if relic and act:
             yield event.plain_result(f"遗物只提供全局统计，请使用 /{cmd} {name}。")
@@ -474,6 +483,13 @@ class Sts2StatsPlugin(Star):
         client = self._sts2_client()
         data = client.ai.data
         rows, starters = ranking(data, role, act, descending, source)
+        if role == "colorless_pick" and not rows and data.get("colorless"):
+            scope = f"第{act}幕" if act else "全三幕"
+            yield event.plain_result(
+                f"{scope}没有出现满 {MIN_COLORLESS_OFFERS} 次的无色牌，暂不排名。"
+                f"可用 /{cmd} 无色 查看商店购买率。"
+            )
+            return
         if not rows:
             yield event.plain_result(f"暂无{label}的 AI 样本，请稍后重试或发送 /尖塔刷新。")
             return
@@ -495,7 +511,8 @@ class Sts2StatsPlugin(Star):
                 row["icon"] = icon
         except Exception as exc:
             logger.warning(f"[sts2_stats] AI 榜卡图暂不可用: {exc}")
-        png = await asyncio.to_thread(render_ai_table, label, act, descending, rows, starters, data)
+        png = await asyncio.to_thread(render_ai_table, label, act, descending, rows, starters, data,
+                                      colorless_shop=role == "colorless")
         path = STS2_IMAGES_DIR / f"ai_{source or role}_{act}_{int(descending)}.png"
         await save_png(path, png)
         yield event.chain_result([Comp.Image.fromFileSystem(str(path))])

@@ -33,6 +33,22 @@ class RankingTests(unittest.TestCase):
         self.assertEqual(rates(1), [0])
         self.assertEqual(rates(3), [])
 
+    def test_colorless_shop_and_reward_threshold(self):
+        fixture = {
+            "colorless": {
+                "X": dict(name="X", picked=3, offered=30),
+                "Y": dict(name="Y", picked=2, offered=4),
+                "Z": dict(name="Z", picked=0, offered=0),
+            },
+            "cards": {"X": [[9, 9], [0, 10], [0, 0]], "Z": [[1, 1], [0, 0], [0, 0]]},
+            "starters": {},
+        }
+        shop, _ = ai.ranking(fixture, "colorless", 0, True)
+        self.assertEqual([(r["id"], r["rate"]) for r in shop], [("Y", 0.5), ("X", 0.1)])
+        for act, expected in enumerate(([9 / 19], [], [0.0], [])):
+            rows, _ = ai.ranking(fixture, "colorless_pick", act, True)
+            self.assertEqual([r["rate"] for r in rows], expected)
+
     def test_shared_pools(self):
         data = json.loads(ai.SEED.read_text(encoding="utf-8"))
         for key in ("colorless", "shop", "ancients"):

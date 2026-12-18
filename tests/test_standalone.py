@@ -188,7 +188,9 @@ class StandaloneTests(unittest.IsolatedAsyncioTestCase):
             main, "STS2_IMAGES_DIR", self.cache.parent
         ):
             for arg, key, kind in (
-                ("无色 2", "colorless_2", "cards"),
+                ("无色", "colorless_0", "cards"),
+                ("无色抓牌", "colorless_pick_0", "cards"),
+                ("无色 2", "colorless_pick_2", "cards"),
                 ("遗物", "shop_0", "relics"),
                 ("先古", "ancients_0", "relics"),
                 ("捏奥遗物", "neow_0", "relics"),
@@ -203,6 +205,25 @@ class StandaloneTests(unittest.IsolatedAsyncioTestCase):
             event.message_str = "/AI抓牌 遗物 2"
             result, = [r async for r in self.plugin.sts2_ai_table(event)]
             self.assertIn("只提供全局统计", result)
+            event.message_str = "/AI抓牌 无色抓牌 3"
+            client.ai.data["cards"] = {}
+            result, = [r async for r in self.plugin.sts2_ai_table(event)]
+            self.assertIn("第3幕没有出现满 10 次", result)
+
+    def test_colorless_detail(self):
+        data = self.plugin._sts2_client().ai.data
+        key, card = next(iter(data["colorless"].items()))
+        item = {"id": "CARD." + key, "name": card["name"], "_spirenet": data}
+        labels = []
+        draw_text = images.ImageDraw.ImageDraw.text
+        def record(draw, xy, text, *args, **kwargs):
+            labels.append(text)
+            return draw_text(draw, xy, text, *args, **kwargs)
+        with patch.object(images.ImageDraw.ImageDraw, "text", record):
+            images.render_sts2_detail(item, "cards")
+        self.assertIn("AI 商店购买率 · 全三幕", labels)
+        self.assertIn(f"{card['picked'] / card['offered']:.1%}", labels)
+        self.assertIn("AI选取率", labels)
 
     async def test_disabled_shortcut(self):
         self.plugin.config = {"sts2_enabled": False}
