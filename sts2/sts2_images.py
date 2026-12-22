@@ -6,7 +6,7 @@ from typing import Any
 from PIL import Image, ImageDraw
 
 from .image_utils import _load_font, _open_icon, _truncate_text, _wrap_text
-from .sts2_spirenet import load_snapshot
+from .sts2_spirenet import load_snapshot, relic_section
 from .sts2_client import STS2_ENTITY_TYPES, strip_sts2_markup
 
 W = 1080
@@ -327,72 +327,17 @@ def _card_community_columns(stats: dict[str, Any]) -> list[tuple[str, str, str]]
         if isinstance(row, dict)
     }
     total = int(stats.get("sample_runs") or 0)
-    detail = f"胜局 {int(stats.get('wins') or 0):,}/{total:,}" if total else ""
+    detail = f"样本 {total:,}" if total else ""
     columns = [("总体", pct(stats.get("win_rate")), detail)]
     for key, name in (("SOLO", "单人"), ("P2", "双人")):
         row = by_mode.get(key, {})
         picks = int(row.get("picks") or 0)
-        detail = f"选取 {pct(row.get('pick_rate'))} · {picks:,} 局" if picks else ""
+        detail = f"样本 {picks:,}" if picks else ""
         columns.append((name, pct(row.get("win_rate")) if picks else "—", detail))
+    overall = stats.get("all_ascension") or {}
+    n = int(overall.get("picks") or 0)
+    columns.append(("全难度", pct(overall.get("win_rate")), f"样本 {n:,}" if n else ""))
     return columns
-
-
-def _winrate_lines(item: dict[str, Any]) -> list[str]:
-    if item.get("_sts2_winrate_error"):
-        return ["胜率接口暂不可用；卡牌/遗物基础信息来自本地缓存。"]
-    stats = item.get("_sts2_winrate")
-    if not isinstance(stats, dict):
-        return []
-    def pct(v: object) -> str:
-        try:
-            return f"{float(v):.1f}%"
-        except (TypeError, ValueError):
-            return "暂无"
-    def num(v: object) -> str:
-        try:
-            return f"{int(v):,}"
-        except (TypeError, ValueError):
-            return "0"
-    all_stats = stats.get("all_ascension") or {}
-    has_ascension = stats.get("win_rate") is not None or int(stats.get("sample_runs") or 0) > 0
-    has_all = all_stats.get("win_rate") is not None or all_stats.get("score") is not None
-    breakdown = stats.get("player_breakdown") or []
-    has_breakdown = isinstance(breakdown, list) and any(
-        isinstance(row, dict)
-        and str(row.get("label") or "") in {"SOLO", "P2"}
-        and (row.get("win_rate") is not None or int(row.get("picks") or 0) > 0)
-        for row in breakdown
-    )
-    if not has_ascension and not has_all and not has_breakdown:
-        return []
-
-    lines: list[str] = []
-    if has_ascension:
-        lines.append(
-            f"A{stats.get('ascension', 10)} 胜率：{pct(stats.get('win_rate'))}（{num(stats.get('wins'))}/{num(stats.get('sample_runs'))}）"
-        )
-        lines.append(
-            f"A{stats.get('ascension', 10)} 评分：{stats.get('score', '暂无')} · 出现率：{pct(stats.get('appearance_rate'))}"
-        )
-    if isinstance(breakdown, list):
-        for row in breakdown:
-            if not isinstance(row, dict):
-                continue
-            label = str(row.get("label") or "")
-            if label not in {"SOLO", "P2"}:
-                continue
-            picks = int(row.get("picks") or 0)
-            if not label or picks <= 0:
-                continue
-            lines.append(
-                f"A{stats.get('ascension', 10)} {label}："
-                f"胜率 {pct(row.get('win_rate'))} · 选取 {pct(row.get('pick_rate'))} · 样本 {num(picks)}"
-            )
-    if has_all:
-        lines.append(
-            f"全难度评分：{all_stats.get('score', '暂无')} · 全难度胜率：{pct(all_stats.get('win_rate'))}"
-        )
-    return lines
 
 
 def render_sts2_detail(item: dict[str, Any], type_key: str, icon_bytes: bytes | None = None) -> bytes:
@@ -414,7 +359,7 @@ def render_sts2_detail(item: dict[str, Any], type_key: str, icon_bytes: bytes | 
     meta_lines = [x for x in _format_meta(item, type_key) if x]
     winrate_lines = []
     sections = []
-    if type_key == "cards":
+    if type_key in {"cards", "relics"}:
         stats = item.get("_sts2_winrate")
         if item.get("_sts2_winrate_error"):
             winrate_lines = ["胜率接口暂不可用。"]
@@ -422,6 +367,7 @@ def render_sts2_detail(item: dict[str, Any], type_key: str, icon_bytes: bytes | 
             title = f"社区胜率 · A{stats.get('ascension', 10)}"
             sections.append((title, _card_community_columns(stats)))
         ai = item.get("_spirenet") or load_snapshot()
+    if type_key == "cards":
         key = str(item.get("id") or "").upper().removeprefix("CARD.")
         card = ai.get("colorless", {}).get(key)
         if card and "offered" in card:
@@ -432,8 +378,10 @@ def render_sts2_detail(item: dict[str, Any], type_key: str, icon_bytes: bytes | 
                 ("买得起", f"{affordable:,} 次", ""),
             ]))
         sections.append(_ai_section(key, ai))
-    else:
-        winrate_lines = _winrate_lines(item)
+    elif type_key == "relics":
+        section = relic_section(item, ai)
+        if section:
+            sections.append(section)
     upgrade = _upgrade_description(item)
     upgrade_lines = _wrap_text(td, upgrade, f_s, W - PAD * 2) if upgrade else []
     header_h = 92
@@ -510,12 +458,12 @@ def render_sts2_detail(item: dict[str, Any], type_key: str, icon_bytes: bytes | 
         y += 18
         draw.text((desc_x, y), title, fill=ACCENT, font=f_section)
         y += 34
-        col_width = desc_width // 3
+        col_width = desc_width // len(columns)
         f_note = _load_font(16)
         for i, (label, rate, note) in enumerate(columns):
             col_x = desc_x + i * col_width
             draw.text((col_x, y), label, fill=SUB, font=f_s)
-            draw.text((col_x + 74, y), rate, fill=TEXT, font=f_s)
+            draw.text((col_x + 66, y), rate, fill=TEXT, font=f_s)
             if note:
                 note = _truncate_text(draw, note, f_note, col_width - 8)
                 draw.text((col_x, y + 30), note, fill=SUB, font=f_note)
@@ -534,7 +482,7 @@ def render_sts2_detail(item: dict[str, Any], type_key: str, icon_bytes: bytes | 
         y += 28
 
     source = "数据来源：Spire Codex"
-    if type_key == "cards":
+    if type_key in {"cards", "relics"}:
         source += f" · SpireNet {ai['version']} · A10 普通 · 同步 {ai['updated']} 北京时间 · — 无样本"
     _footer(draw, max(y + 20, art_bottom + 24), source)
     return _buf(img)

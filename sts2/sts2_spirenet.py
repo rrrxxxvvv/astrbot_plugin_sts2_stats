@@ -146,6 +146,24 @@ class SpireNet:
             return data
 
 
+def relic_section(item, data):
+    key = str(item.get("id") or "").upper().removeprefix("RELIC.")
+    for pool in ("ancients", "shop"):
+        row = data.get(pool, {}).get(key)
+        if not row or not row.get("offered"):
+            continue
+        p, n = row["picked"], row["offered"]
+        if pool == "shop":
+            title = "AI 商店购买率 · 六角色 A10"
+            labels = ("购买率", "买下", "买得起")
+        else:
+            title = f"AI 先古选取率 · {row.get('badge') or '先古'} · 六角色 A10"
+            labels = ("选取率", "选中", "提供")
+        return title, [(labels[0], f"{p/n:.1%}", ""), (labels[1], f"{p:,} 次", ""),
+                       (labels[2], f"{n:,} 次", "")]
+    return None
+
+
 def ranking(data, role, act, descending, source=None):
     rows = []
     if role in ("shop", "ancients", "colorless"):

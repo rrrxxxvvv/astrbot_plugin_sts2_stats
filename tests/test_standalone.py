@@ -275,6 +275,22 @@ class StandaloneTests(unittest.IsolatedAsyncioTestCase):
         with Image.open(io.BytesIO(grid)) as out, Image.open(io.BytesIO(png)) as tile:
             self.assertEqual(out.size, (2*tile.width+10, 3*tile.height+20))
 
+    def test_detail_stats(self):
+        data = images.load_snapshot()
+        stats = dict(entity_type="relics", win_rate=40, score=5, all_ascension=dict(win_rate=52, score=3))
+        for pool, label in (("shop", "购买率"), ("ancients", "选取率")):
+            key = next(iter(data[pool]))
+            item = dict(id=key, name=key, _sts2_winrate=stats, _spirenet=data)
+            self.assertEqual(images.relic_section(item, data)[1][0][0], label)
+            for png in (images.render_sts2_detail(item, "relics"),
+                        stats_images.render_sts2_winrate(item=item, type_label="遗物", stats=stats)):
+                with Image.open(io.BytesIO(png)) as im:
+                    im.verify()
+        self.assertIsNone(images.relic_section({"id": "UNKNOWN"}, data))
+        for kind in ("monsters", "potions", "events", "powers", "characters"):
+            with Image.open(io.BytesIO(images.render_sts2_detail({"name": "测试"}, kind))) as im:
+                im.verify()
+
     def test_renderers(self):
         item = {"id": "ANGER", "name": "愤怒", "description": "造成 6 点伤害。", "cost": 0, "type": "攻击"}
         outputs = [images.render_sts2_overview(), images.render_sts2_detail(item, "cards"), stats_images.render_sts2_winrate(item=item, type_label="卡牌", stats={"ascension": 10, "sample_runs": 100, "wins": 50, "win_rate": 50}), stats_images.render_sts2_card_power_table(title="从夯到拉", character_label="战士", rows=[{"name": "愤怒", "win_rate": 50, "picks": 100}], ascension_label="A10")]

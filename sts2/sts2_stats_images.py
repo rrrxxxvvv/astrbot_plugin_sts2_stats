@@ -3,6 +3,8 @@ from __future__ import annotations
 import io
 from typing import Any
 
+from .sts2_spirenet import load_snapshot, relic_section
+
 from PIL import Image, ImageDraw, ImageOps
 
 from .image_utils import _load_font, _open_icon, _truncate_text
@@ -62,24 +64,6 @@ def _fmt_compact_int(value: object) -> str:
     return f"{num:,}"
 
 
-def _tier(score: object) -> str:
-    try:
-        s = float(score)
-    except (TypeError, ValueError):
-        return "?"
-    if s >= 90:
-        return "S"
-    if s >= 75:
-        return "A"
-    if s >= 60:
-        return "B"
-    if s >= 45:
-        return "C"
-    if s >= 30:
-        return "D"
-    return "F"
-
-
 def render_sts2_winrate(
     *,
     item: dict[str, Any],
@@ -91,13 +75,17 @@ def render_sts2_winrate(
     f_m = _load_font(20)
     f_s = _load_font(17)
     all_stats = stats.get("all_ascension") or {}
+    level = f"A{stats.get('ascension', 10)}"
     rows = [
-        ("A10 样本", _fmt_int(stats.get("sample_runs")), "包含该条目的 A10 对局数"),
-        ("A10 胜率", _fmt_pct(stats.get("win_rate")), f"胜局 {_fmt_int(stats.get('wins'))}"),
-        ("A10 评分", f"{stats.get('score', '暂无')} / {_tier(stats.get('score'))}", "Codex Score · A10"),
-        ("A10 出现率", _fmt_pct(stats.get("appearance_rate")), f"总 A10 对局 {_fmt_int(stats.get('community_total_runs'))}"),
-        ("全难度评分", f"{all_stats.get('score', '暂无')} / {_tier(all_stats.get('score'))}", f"全难度胜率 {_fmt_pct(all_stats.get('win_rate'))}"),
+        (f"{level} 样本", _fmt_int(stats.get("sample_runs")), f"胜局 {_fmt_int(stats.get('wins'))}"),
+        (f"{level} 胜率", _fmt_pct(stats.get("win_rate")), f"全难度胜率 {_fmt_pct(all_stats.get('win_rate'))}"),
+        (f"{level} 出现率", _fmt_pct(stats.get("appearance_rate")), f"总对局 {_fmt_int(stats.get('community_total_runs'))}"),
     ]
+    if stats.get("entity_type") == "relics":
+        section = relic_section(item, load_snapshot())
+        if section:
+            title, cols = section
+            rows.append(("AI " + cols[0][0], cols[0][1], f"{title} · {cols[1][1]} / {cols[2][1]}"))
     for row in stats.get("player_breakdown") or []:
         if not isinstance(row, dict):
             continue
@@ -105,7 +93,7 @@ def render_sts2_winrate(
         if label not in {"SOLO", "P2"}:
             continue
         rows.append((
-            f"A10 {label}",
+            f"{level} {label}",
             _fmt_pct(row.get("win_rate")),
             f"{_fmt_int(row.get('wins'))}/{_fmt_int(row.get('picks'))} · 选取 {_fmt_pct(row.get('pick_rate'))}",
         ))
@@ -119,7 +107,7 @@ def render_sts2_winrate(
     draw.text((PAD, 12), _truncate_text(draw, name, f_t, W - PAD * 2), fill=TEXT, font=f_t)
     draw.text(
         (PAD, 52),
-        f"尖塔{type_label}胜率 · 默认 A{stats.get('ascension', 10)}",
+        f"尖塔{type_label}胜率 · A{stats.get('ascension', 10)}",
         fill=SUB,
         font=f_s,
     )
@@ -135,7 +123,7 @@ def render_sts2_winrate(
         y += 38
 
     draw.rectangle([(0, h - 34), (W, h)], fill=BG_HDR)
-    draw.text((PAD, h - 25), "数据来源：Spire Codex runs/metrics；玩家数使用 solo:a10/2p:a10", fill=DIM, font=f_s)
+    draw.text((PAD, h - 25), "数据来源：Spire Codex · AI 数据来自 SpireNet", fill=DIM, font=f_s)
     draw.rectangle([(0, 0), (W - 1, h - 1)], outline=SEP, width=2)
     return _buf(img)
 

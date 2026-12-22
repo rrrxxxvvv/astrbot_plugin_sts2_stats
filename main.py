@@ -849,7 +849,7 @@ class Sts2StatsPlugin(Star):
                 logger.warning(f"[sts2_stats] 胜率数据拉取失败: {e}")
                 item["_sts2_winrate_error"] = True
         icon = await self._sts2_icon(item)
-        if type_key == "cards":
+        if type_key in {"cards", "relics"}:
             item = dict(item, _spirenet=self._sts2_client().ai.data)
         return await asyncio.to_thread(render_sts2_detail, item, type_key, icon)
 
