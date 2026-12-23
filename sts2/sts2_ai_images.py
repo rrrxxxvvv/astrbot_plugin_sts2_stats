@@ -21,7 +21,7 @@ def render_ai_table(label, act, descending, rows, starters, data, *, colorless_s
     if starters:
         bands.append(("初始", "#CAB5EA", starters))
     relic = bool(rows and rows[0].get("source"))
-    shop = colorless_shop or (relic and rows[0]["source"] == "shop")
+    shop = colorless_shop or (relic and rows[0]["source"] in ("shop", "potion"))
 
     cols, step, row_h, left = 10, 142, 156, 128
     width = left + cols * step + 22
@@ -64,11 +64,11 @@ def render_ai_table(label, act, descending, rows, starters, data, *, colorless_s
             draw.text((cx, top+135), detail, font=note, anchor="mm", fill="#FFB776" if few else SUB)
         y += band_h + 12
     if starters:
-        footer = "初始按全局张数保留比降序排列（终局总张数 / 初始总张数，含复制及变牌），不参加分幕选取排名。"
+        footer = "初始栏：终局张数 / 初始张数，含复制与变牌，按全局统计。"
     elif colorless_shop:
         footer = "无色牌仅统计商店中买得起的上架次数，不含抓牌奖励。查看奖励选取率：/AI抓牌 无色抓牌 [幕]"
     elif shop:
-        footer = "仅统计商店中买得起的遗物，不含掉落和先古奖励。购买率不代表所有途径的获取率。"
+        footer = "仅统计商店中买得起的商品，不含掉落和先古奖励。购买率不代表所有途径的获取率。"
     elif relic:
         footer = "角标标注先古来源。合并六角色的选择机会，不含商店购买及其他途径获得的遗物。"
     else:

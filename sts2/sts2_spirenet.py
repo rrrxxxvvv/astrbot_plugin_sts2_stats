@@ -6,6 +6,7 @@ import tempfile
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
+from .sts2_insights import aggregate
 from .paths import CONFIG_DIR, DATA_DIR
 
 ROLES = ("ironclad", "silent", "defect", "regent", "necrobinder", "fool")
@@ -17,7 +18,7 @@ SEED = CONFIG_DIR / "sts2_spirenet.json"
 MIN_COLORLESS_OFFERS = 10
 
 
-def _merge_relics(report, shop, ancients):
+def _merge_relics(report, shop, ancients, role):
     # Only shops and ancient choices have comparable opportunity counts.
     seen = set()
     for row in report["relics"]:
@@ -38,8 +39,26 @@ def _merge_relics(report, shop, ancients):
                 raise ValueError(f"Conflicting sources: {row['id']}")
             item["picked"] += p
             item["offered"] += n
+            if pool is ancients:
+                counts = item.setdefault("by_role", {}).setdefault(role, [0, 0])
+                counts[0] += p
+                counts[1] += n
     if not {"shop", "neow"} <= seen or len(seen) < 3:
         raise ValueError("Incomplete relic report")
+
+
+def event_choices(reports):
+    events = {}
+    for role, report in reports.items():
+        for event in report.get("events", []):
+            stages = events.setdefault(event["id"], {})
+            for stage in event.get("stages", []):
+                group = stages.setdefault(stage["id"], dict(label=stage["label"], options={}))
+                for option in stage["options"]:
+                    key = option["key"].split(".")[-1].split(":")[-1]
+                    entry = group["options"].setdefault(key, dict(title=option["zh"], counts={}))
+                    entry["counts"][role] = [option["clicks"], stage["stage_clicks"]]
+    return events
 
 
 def build_snapshot(version, reports):
@@ -52,7 +71,7 @@ def build_snapshot(version, reports):
         if info["role"].lower() != role or games <= 0 or info.get("is_dread"):
             raise ValueError(f"Invalid A10 report: {role}")
         pool = roles[role] = {}
-        _merge_relics(report, shop, ancients)
+        _merge_relics(report, shop, ancients, role)
         has_shop = False
         for row in report["cards"]:
             key = row["id"]
@@ -90,7 +109,7 @@ def build_snapshot(version, reports):
             raise ValueError(f"Missing colorless shop data: {role}")
         if len(pool) < 40 or sum(s["role"] == role for s in starters.values()) < 3:
             raise ValueError(f"Incomplete report: {role}")
-    return dict(version=version, cards=cards, roles=roles, starters=starters,
+    return dict(events=event_choices(reports), insights=aggregate(reports), version=version, cards=cards, roles=roles, starters=starters,
                 colorless=colorless, shop=shop, ancients=ancients,
                 updated=datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M"))
 
@@ -113,7 +132,8 @@ def load_snapshot():
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             if data["cards"] and data["starters"] and all(data["roles"][k] for k in ROLES):
-                if (data.get("colorless") and data.get("shop") and data.get("ancients")
+                if (all(x.get("by_role") for x in data.get("ancients", {}).values()) and data.get("events") and data.get("insights") and all("问号" in dict(data["insights"]["characters"][role.upper()]["axes"]) for role in ROLES)
+                        and data.get("colorless") and data.get("shop") and data.get("ancients")
                         and all("offered" in c and "picked" in c for c in data["colorless"].values())):
                     return data
                 legacy = legacy or data
@@ -166,6 +186,14 @@ def relic_section(item, data):
 
 def ranking(data, role, act, descending, source=None):
     rows = []
+    if role == "potions":
+        for key, item in data.get("insights", {}).get(role, {}).items():
+            p, n = item["shop_bought"], item["shop_afford_offered"]
+            if n:
+                rows.append(dict(id=key, name=item["name"], rarity=item["rarity"],
+                                 picked=p, offered=n, rate=p/n, source="potion"))
+        rows.sort(key=lambda row: (row["rate"], row["offered"]), reverse=descending)
+        return rows, []
     if role in ("shop", "ancients", "colorless"):
         if act:
             raise ValueError("Shop and ancient data have no per-act decision counts")

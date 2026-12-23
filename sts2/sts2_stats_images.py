@@ -70,61 +70,49 @@ def render_sts2_winrate(
     type_label: str,
     stats: dict[str, Any],
 ) -> bytes:
-    f_t = _load_font(30)
-    f_b = _load_font(24)
-    f_m = _load_font(20)
-    f_s = _load_font(17)
-    all_stats = stats.get("all_ascension") or {}
+    from .sts2_images import W as width, _card_community_columns, _metric_strip
+
     level = f"A{stats.get('ascension', 10)}"
-    rows = [
-        (f"{level} 样本", _fmt_int(stats.get("sample_runs")), f"胜局 {_fmt_int(stats.get('wins'))}"),
-        (f"{level} 胜率", _fmt_pct(stats.get("win_rate")), f"全难度胜率 {_fmt_pct(all_stats.get('win_rate'))}"),
-        (f"{level} 出现率", _fmt_pct(stats.get("appearance_rate")), f"总对局 {_fmt_int(stats.get('community_total_runs'))}"),
+    bands = [(f"社区胜率   /   {level}", _card_community_columns(stats))]
+    extra = [
+        ("胜局", _fmt_int(stats.get("wins")), "样本 " + _fmt_int(stats.get("sample_runs"))),
+        ("出现率", _fmt_pct(stats.get("appearance_rate")), "总对局 " + _fmt_int(stats.get("community_total_runs"))),
     ]
-    if stats.get("entity_type") == "relics":
-        section = relic_section(item, load_snapshot())
-        if section:
-            title, cols = section
-            rows.append(("AI " + cols[0][0], cols[0][1], f"{title} · {cols[1][1]} / {cols[2][1]}"))
     for row in stats.get("player_breakdown") or []:
         if not isinstance(row, dict):
             continue
-        label = str(row.get("label") or "")
-        if label not in {"SOLO", "P2"}:
-            continue
-        rows.append((
-            f"{level} {label}",
-            _fmt_pct(row.get("win_rate")),
-            f"{_fmt_int(row.get('wins'))}/{_fmt_int(row.get('picks'))} · 选取 {_fmt_pct(row.get('pick_rate'))}",
-        ))
-    h = 140 + len(rows) * 38 + 34
-    img = Image.new("RGB", (W, h), BG)
+        mode = {"SOLO":"单人","P2":"双人"}.get(row.get("label"))
+        if mode:
+            note = f"胜局 {_fmt_int(row.get('wins'))} / {_fmt_int(row.get('picks'))}"
+            extra.append((mode+"选取率", _fmt_pct(row.get("pick_rate")), note))
+    bands.append((level+"   /   对局统计", extra))
+    if stats.get("entity_type") == "relics":
+        section = relic_section(item, item.get("_spirenet") or load_snapshot())
+        if section:
+            bands.append(section)
+
+    h = 114 + len(bands)*161 + 52
+    img = Image.new("RGB", (width,h), BG)
     draw = ImageDraw.Draw(img)
-
-    draw.rectangle([(0, 0), (W, 86)], fill=BG_HDR)
-    draw.rectangle([(0, 0), (7, 86)], fill=ACCENT)
+    accent = "#FFD186" if type_label=="遗物" else "#96C7FA"
+    from .sts2_images import _crest, _fit_image
+    _crest(draw,0,0,width,114,accent)
+    tx = 30
+    if item.get("_win_icon"):
+        art = _fit_image(item["_win_icon"],116,90)
+        img.paste(art,(30,20),art)
+        tx = 166
     name = str(item.get("name") or item.get("id") or "未知条目")
-    draw.text((PAD, 12), _truncate_text(draw, name, f_t, W - PAD * 2), fill=TEXT, font=f_t)
-    draw.text(
-        (PAD, 52),
-        f"尖塔{type_label}胜率 · A{stats.get('ascension', 10)}",
-        fill=SUB,
-        font=f_s,
-    )
-
-    y = 104
-    label_w = 150
-    for i, (label, value, note) in enumerate(rows):
-        draw.rectangle([(0, y), (W, y + 38)], fill=BG if i % 2 == 0 else ROW)
-        draw.text((PAD, y + 8), label, fill=SUB, font=f_s)
-        draw.text((PAD + label_w, y + 5), value, fill=TEXT if i != 1 else ACCENT, font=f_b)
-        draw.text((PAD + 360, y + 10), _truncate_text(draw, note, f_s, W - PAD - 360), fill=DIM, font=f_s)
-        draw.line([(PAD, y + 37), (W - PAD, y + 37)], fill=SEP)
-        y += 38
-
-    draw.rectangle([(0, h - 34), (W, h)], fill=BG_HDR)
-    draw.text((PAD, h - 25), "数据来源：Spire Codex · AI 数据来自 SpireNet", fill=DIM, font=f_s)
-    draw.rectangle([(0, 0), (W - 1, h - 1)], outline=SEP, width=2)
+    font = _load_font(36)
+    draw.text((tx,51),_truncate_text(draw,name,font,width-tx-32),font=font,fill=TEXT,anchor="lm")
+    draw.text((tx,92),f"{type_label}   /   {item.get('id') or ''}",font=_load_font(20),fill=accent,anchor="lm")
+    y = 114
+    for title, cols in bands:
+        _metric_strip(draw, y, title, cols, accent)
+        y += 161
+    draw.rectangle((0,y,width,h),fill=BG_HDR)
+    source = "Spire Codex" + ("    /    SpireNet" if len(bands)>2 else "")
+    draw.text((30,y+26),source,font=_load_font(19),fill=SUB,anchor="lm")
     return _buf(img)
 
 
@@ -198,7 +186,11 @@ def render_sts2_card_power_table(
         img.paste(icon, (24, 12), icon)
     draw.text((86 if title_icon else 26,15), f"{title}  /  {character_label}  ·  社区胜率",font=big,fill=TEXT)
     draw.text((1544,40),f"{ascension_label}  ·  {len(rows)} 项",anchor="rm",font=medium,fill=ACCENT)
-    draw.text((26,72),f"{subtitle}    |    主数字为胜率，下方为样本数 / 选取率    |    按本榜胜率名次每 20% 一档，同胜率同档",font=small,fill=SUB)
+    pooled = subtitle=="先古遗物总体胜率"
+    detail_label = "样本数" if pooled else "样本数 / 选取率"
+    draw.text((26,72),f"{subtitle}    |    主数字为胜率，下方为{detail_label}    |    按本榜胜率名次每 20% 一档，同胜率同档",font=small,fill=SUB)
+    if "runs/metrics" in footnote:
+        footnote = "Spire Codex   ·   " + footnote.partition("；")[2]
     draw.text((24,height-60),_truncate_text(draw,footnote,small,width-48),font=small,fill=SUB)
     y = 118
     rank = 0
@@ -217,7 +209,7 @@ def render_sts2_card_power_table(
             draw.rounded_rectangle((x+96,top+4,x+132,top+26),4,fill=BG)
             draw.text((x+114,top+15),str(rank),font=note,anchor="mm",fill=TEXT)
             draw.text((x+68,top+111),_fmt_pct(row.get("win_rate")),font=small,anchor="mm",fill=color)
-            detail = _fmt_compact_int(row.get("picks"))+" / "+_fmt_pct(row.get("pick_rate"))
+            detail = _fmt_compact_int(row.get("picks"))+("" if pooled else " / "+_fmt_pct(row.get("pick_rate")))
             draw.text((x+68,top+135),detail,font=note,anchor="mm",fill=SUB)
         y += h+12
     return _buf(img)
@@ -263,3 +255,67 @@ def render_sts2_power_table_bundle(images: list[bytes], *, direction: str = "ver
             out.paste(img, ((width - img.width) // 2, y))
             y += img.height + gap
     return _buf(out)
+
+
+def render_relic_comparison(scope, roles, specs, icons, descending, minimum, limit, *, portraits=None, ai=False):
+    matrix = {}
+    for spec in specs:
+        for row in spec["rows"]:
+            if row["win_rate"] is not None:
+                matrix.setdefault(row["id"], {})[spec["character"]] = row
+
+    def score(pair):
+        rows = pair[1].values()
+        return sum((100*r["wins"] if r.get("wins") is not None else float(r["win_rate"])*int(r["picks"])) for r in rows)/sum(int(r["picks"]) for r in rows)
+
+    entries = sorted(matrix.items(), key=score, reverse=descending)[:limit]
+    rates = [float(r["win_rate"]) for _, group in entries for r in group.values()]
+    lo, hi = min(rates, default=0), max(rates, default=0)
+    width = 1176
+    shift = 58 if portraits else 0
+    img = Image.new("RGB", (width, 226+shift+len(entries)*82), BG)
+    d = ImageDraw.Draw(img)
+    def text(x,y,v,size,color=TEXT,anchor="mm"):
+        d.text((x,y),v,font=_load_font(size),fill=color,anchor=anchor)
+    title = "从夯到拉" if descending else "从拉到夯"
+    if portraits:
+        for i, raw in enumerate(portraits):
+            if raw:
+                art = _open_icon(raw,56)
+                img.paste(art,(428+i*130,118),art)
+    text(26,42,f"{scope}遗物  /  {title}",36,"#FFD68A","lm")
+    text(width-28,42,"A10  ·  AI 选取率" if ai else "A10  ·  单人社区胜率",24,SUB,"rm")
+    text(26,92,"按总体排序    ·    越亮比例越高    ·    小字为样本量",22,SUB,"lm")
+    text(30,144+shift,"遗物",24,TEXT,"lm")
+    text(318,144+shift,"总体",23,"#FFD68A")
+    for i, (_, name) in enumerate(roles):
+        text(456+i*130,144+shift,name,23)
+    for j, (eid, group) in enumerate(entries):
+        y = 211+shift+j*82
+        d.line((22,y-41,width-22,y-41),fill=SEP)
+        text(24,y,str(j+1),19,SUB)
+        if icons.get(eid):
+            art = _open_icon(icons[eid],44)
+            img.paste(art,(40,y-22),art)
+        name = next(iter(group.values()))["name"]
+        font = _load_font(22)
+        text(86,y,_truncate_text(d,name,font,172),22,TEXT,"lm")
+        text(318,y,f"{score((eid,group)):.1f}%",25,"#FFD68A")
+        for i,(key,_) in enumerate(roles):
+            x = 456+i*130
+            row = group.get(key)
+            if not row:
+                text(x,y,"—",24,DIM)
+                continue
+            rate = float(row["win_rate"])
+            t = (rate-lo)/(hi-lo) if hi>lo else .5
+            color = tuple(round(a+(b-a)*t) for a,b in zip((51,47,82),(109,234,192)))
+            if ai:
+                color = tuple(round(a+(b-a)*t) for a,b in zip((70,43,110),(255,216,116)))
+            ink = BG if t>.52 else "white"
+            d.rounded_rectangle((x-62,y-38,x+62,y+37),8,fill=color)
+            text(x,y-12,f"{rate:.1f}%",24,ink)
+            text(x,y+16,_fmt_int(row["picks"]),19,ink)
+    source = "SpireNet" if ai else "Spire Codex"
+    text(26,img.height-27,f"{source}   ·   — 缺数据或少于 {minimum} 次   ·   显示 {len(entries)} / {len(matrix)} 件",21,SUB,"lm")
+    return _buf(img)

@@ -24,8 +24,8 @@ from .sts2.sts2_client import (
     normalize_sts2_url,
     strip_sts2_markup,
 )
-from .sts2.sts2_images import render_sts2_detail, render_sts2_detail_bundle, render_sts2_list, render_sts2_overview
-from .sts2.sts2_stats_images import render_sts2_card_power_table, render_sts2_power_table_bundle, render_sts2_winrate
+from .sts2.sts2_images import party_items, render_sts2_detail, render_sts2_detail_bundle, render_sts2_list, render_sts2_overview
+from .sts2.sts2_stats_images import render_sts2_card_power_table, render_relic_comparison, render_sts2_winrate
 
 _CMD_TO_TYPE = {
     "卡牌": "cards",
@@ -46,18 +46,18 @@ _CHARACTER_ALIASES = {
     "铁甲": ("ironclad", "战士"),
     "鐵甲": ("ironclad", "战士"),
     "铁": ("ironclad", "战士"),
-    "猎人": ("silent", "猎人"),
-    "猎手": ("silent", "猎人"),
-    "獵人": ("silent", "猎人"),
-    "獵手": ("silent", "猎人"),
-    "静默猎手": ("silent", "猎人"),
-    "靜默獵手": ("silent", "猎人"),
-    "寂静猎手": ("silent", "猎人"),
-    "寂靜獵手": ("silent", "猎人"),
-    "静默": ("silent", "猎人"),
-    "靜默": ("silent", "猎人"),
-    "寂静": ("silent", "猎人"),
-    "寂靜": ("silent", "猎人"),
+    "猎人": ("silent", "猎手"),
+    "猎手": ("silent", "猎手"),
+    "獵人": ("silent", "猎手"),
+    "獵手": ("silent", "猎手"),
+    "静默猎手": ("silent", "猎手"),
+    "靜默獵手": ("silent", "猎手"),
+    "寂静猎手": ("silent", "猎手"),
+    "寂靜獵手": ("silent", "猎手"),
+    "静默": ("silent", "猎手"),
+    "靜默": ("silent", "猎手"),
+    "寂静": ("silent", "猎手"),
+    "寂靜": ("silent", "猎手"),
     "储君": ("regent", "储君"),
     "儲君": ("regent", "储君"),
     "摄政王": ("regent", "储君"),
@@ -79,39 +79,35 @@ _CHARACTER_ALIASES = {
     "契約師": ("necrobinder", "骨妹"),
     "死灵": ("necrobinder", "骨妹"),
     "死靈": ("necrobinder", "骨妹"),
-    "鸡煲": ("defect", "鸡煲"),
-    "雞煲": ("defect", "鸡煲"),
-    "机宝": ("defect", "鸡煲"),
-    "機寶": ("defect", "鸡煲"),
-    "机器人": ("defect", "鸡煲"),
-    "機器人": ("defect", "鸡煲"),
-    "故障机器人": ("defect", "鸡煲"),
-    "故障機器人": ("defect", "鸡煲"),
-    "缺陷": ("defect", "鸡煲"),
-    "缺陷机器人": ("defect", "鸡煲"),
-    "缺陷機器人": ("defect", "鸡煲"),
-    "silent": ("silent", "猎人"),
+    "鸡煲": ("defect", "机器人"),
+    "雞煲": ("defect", "机器人"),
+    "机宝": ("defect", "机器人"),
+    "機寶": ("defect", "机器人"),
+    "机器人": ("defect", "机器人"),
+    "機器人": ("defect", "机器人"),
+    "故障机器人": ("defect", "机器人"),
+    "故障機器人": ("defect", "机器人"),
+    "缺陷": ("defect", "机器人"),
+    "缺陷机器人": ("defect", "机器人"),
+    "缺陷機器人": ("defect", "机器人"),
+    "silent": ("silent", "猎手"),
     "ironclad": ("ironclad", "战士"),
     "regent": ("regent", "储君"),
     "necrobinder": ("necrobinder", "骨妹"),
-    "defect": ("defect", "鸡煲"),
-    "the silent": ("silent", "猎人"),
+    "defect": ("defect", "机器人"),
+    "the silent": ("silent", "猎手"),
     "the ironclad": ("ironclad", "战士"),
     "the regent": ("regent", "储君"),
     "the necrobinder": ("necrobinder", "骨妹"),
-    "the defect": ("defect", "鸡煲"),
+    "the defect": ("defect", "机器人"),
     "愚者": ("fool", "愚者"),
     "奶龙": ("fool", "愚者"),
     "fool": ("fool", "愚者"),
     "the fool": ("fool", "愚者"),
 }
 _STS2_CHARACTER_ORDER = [
-    ("ironclad", "战士"),
-    ("silent", "猎人"),
-    ("regent", "储君"),
-    ("necrobinder", "骨妹"),
-    ("defect", "鸡煲"),
-    ("fool", "愚者"),
+    ("ironclad", "战士"), ("silent", "猎手"), ("defect", "机器人"),
+    ("regent", "储君"), ("necrobinder", "骨妹"), ("fool", "愚者"),
 ]
 
 _COMMON_POWER_ALIASES = {
@@ -218,13 +214,8 @@ _MULTIPLAYER_CARD_TARGETS = {"AnyAlly", "AllAllies"}
 _MULTIPLAYER_CARD_MARKERS = ("盟友", "另一名玩家", "另一位玩家", "其他玩家", "所有玩家")
 _STS2_MULTI_QUERY_SPLIT_RE = re.compile(r"[\s,，、;；\n]+")
 _STS2_GENERIC_TYPE_PRIORITY = {
-    "cards": 0,
-    "relics": 1,
-    "monsters": 2,
-    "events": 3,
-    "potions": 4,
-    "characters": 5,
-    "powers": 9,
+    "characters": 0, "cards": 1, "relics": 2, "potions": 3,
+    "monsters": 4, "events": 5, "powers": 6,
 }
 
 _ANCIENT_RELIC_SOURCE_BY_ID = {
@@ -285,6 +276,35 @@ _ANCIENT_RELIC_SOURCE_BY_ID.update({relic_id: "darv" for relic_id in {
     "ASTROLABE", "BLACK_STAR", "CALLING_BELL", "DUSTY_TOME", "ECTOPLASM", "EMPTY_CAGE",
     "PANDORAS_BOX", "PHILOSOPHERS_STONE", "RUNIC_PYRAMID", "SNECKO_EYE", "SOZU", "VELVET_CHOKER",
 }})
+
+
+def _ranking_view(arg):
+    for suffix, mode in (("对比","compare"), ("热力图","compare"), ("分档","tiers")):
+        if arg.endswith(suffix):
+            return arg[:-len(suffix)].strip(), mode
+    return arg, None
+
+
+def _ai_specs(rows, roles):
+    return [dict(character=role, rows=[
+        dict(id=r["id"], name=r["name"], picks=n, wins=p, win_rate=100*p/n)
+        for r in rows for p,n in [r.get("by_role", {}).get(role,(0,0))] if n
+    ]) for role, _ in roles]
+
+
+def _aggregate_relic_rows(specs, icons, descending, limit):
+    pooled = {}
+    for spec in specs:
+        for row in spec["rows"]:
+            if row.get("win_rate") is None:
+                continue
+            eid = row["id"]
+            agg = pooled.setdefault(eid,dict(id=eid,name=row["name"],icon=icons.get(eid),picks=0,wins=0))
+            agg["picks"] += row["picks"]
+            agg["wins"] += row["wins"] if row.get("wins") is not None else row["win_rate"]*row["picks"]/100
+    for entry in pooled.values():
+        entry["win_rate"] = 100*entry["wins"]/entry["picks"]
+    return sorted(pooled.values(), key=lambda r:r["win_rate"],reverse=descending)[:limit]
 
 
 def _compact_query(text: object) -> str:
@@ -446,6 +466,7 @@ class Sts2StatsPlugin(Star):
             return
         cmd = "AI从夯到拉" if descending else "AI从拉到夯"
         arg = self._sts2_full_arg_text(event, cmd, arg_text, "AI抓牌")
+        arg, view = _ranking_view(arg)
         parts = arg.rsplit(maxsplit=1)
         act = int(parts[-1]) if len(parts) == 2 and parts[-1] in ("1", "2", "3") else 0
         name = (parts[0] if act else arg).strip().lower()
@@ -454,22 +475,30 @@ class Sts2StatsPlugin(Star):
         if name.endswith("遗物") and name[:-2].strip() in _ANCIENT_RELIC_SOURCE_ALIASES:
             name = name[:-2].strip()
         resolved = self._resolve_sts2_power_scope(name)
+        if name in {"药水", "药剂", "potions"}:
+            resolved = ("potions", "药水 · 商店购买率", None)
+            if act:
+                yield event.plain_result(f"药水仅提供全局购买率，请使用 /{cmd} 药水。")
+                return
         if name in {"无色抓牌", "无色 抓牌"}:
             resolved = ("colorless", "无色抓牌", None)
         if name in {"商店", "商店遗物"}:
             resolved = ("relics", "遗物", None)
         if not resolved or resolved[0] not in {
-            "character", "colorless", "relics", "ancient_help", "ancient_source"
+            "character", "potions", "colorless", "relics", "ancient_help", "ancient_source"
         }:
             yield event.plain_result(
                 f"用法：/{cmd} 角色或无色抓牌 [1|2|3]，例如 /{cmd} 奶龙 1\n"
                 f"/{cmd} 无色（商店购买率）\n"
-                f"/{cmd} 遗物（商店购买率）|先古|涅奥|欧洛巴斯|佩尔|特兹卡塔拉|诺奴佩普|坦克斯|瓦库|达弗"
+                f"/{cmd} 药水|遗物（商店购买率）|先古|涅奥|欧洛巴斯|佩尔|特兹卡塔拉|诺奴佩普|坦克斯|瓦库|达弗"
             )
             return
         kind, label, key = resolved
-        role = {"character": key, "colorless": "colorless", "relics": "shop"}.get(kind, "ancients")
+        role = {"potions": "potions", "character": key, "colorless": "colorless", "relics": "shop"}.get(kind, "ancients")
         source = key if kind == "ancient_source" else None
+        if view and kind != "ancient_source":
+            yield event.plain_result("视图参数仅用于指定先古，例如 /AI抓牌 涅奥")
+            return
         if kind == "colorless":
             # Preserve the old numbered shortcut: shop data has no act breakdown.
             if act or label == "无色抓牌":
@@ -497,7 +526,7 @@ class Sts2StatsPlugin(Star):
             label = "遗物 · 商店购买率" if role == "shop" else f"{label}遗物 · 选取率"
         try:
             by_id = await client.ai_catalog(
-                "relics" if relic else "cards", [row["id"] for row in rows + starters]
+                "potions" if role == "potions" else "relics" if relic else "cards", [row["id"] for row in rows + starters]
             )
             items = []
             for row in rows + starters:
@@ -511,11 +540,32 @@ class Sts2StatsPlugin(Star):
                 row["icon"] = icon
         except Exception as exc:
             logger.warning(f"[sts2_stats] AI 榜卡图暂不可用: {exc}")
-        png = await asyncio.to_thread(render_ai_table, label, act, descending, rows, starters, data,
-                                      colorless_shop=role == "colorless")
-        path = STS2_IMAGES_DIR / f"ai_{source or role}_{act}_{int(descending)}.png"
-        await save_png(path, png)
-        yield event.chain_result([Comp.Image.fromFileSystem(str(path))])
+        modes = (view,) if view else ("tiers", "compare") if source else ("tiers",)
+        images = []
+        for mode in modes:
+            if mode == "compare":
+                specs = _ai_specs(rows, _STS2_CHARACTER_ORDER)
+                if not any(s["rows"] for s in specs):
+                    if images:
+                        break
+                    yield event.plain_result("暂无分角色统计，请先使用 /尖塔刷新。")
+                    return
+                png = await asyncio.to_thread(
+                    render_relic_comparison, resolved[1], _STS2_CHARACTER_ORDER, specs,
+                    {r["id"]:r.get("icon") for r in rows}, descending, 1, len(rows),
+                    portraits=await self._comparison_portraits(), ai=True)
+            else:
+                if source:
+                    for row in rows:
+                        row["badge"] = ""
+                        row["rarity"] = ""
+                png = await asyncio.to_thread(render_ai_table, label, act, descending, rows, starters, data,
+                                              colorless_shop=role == "colorless")
+            suffix = "_compare" if mode=="compare" else ""
+            path = STS2_IMAGES_DIR / f"ai_{source or role}_{act}_{int(descending)}{suffix}.png"
+            await save_png(path, png)
+            images.append(Comp.Image.fromFileSystem(str(path)))
+        yield event.chain_result(images)
 
     @filter.command("AI从夯到拉", alias={"AI抓牌"})
     async def sts2_ai_table(self, event: AstrMessageEvent, arg_text: str = "", act: str = ""):
@@ -794,26 +844,7 @@ class Sts2StatsPlugin(Star):
     def _sts2_preferred_exact_result(self, exact: list[dict[str, Any]]) -> dict[str, Any] | None:
         if not exact:
             return None
-        ordered = sorted(
-            exact,
-            key=lambda item: (
-                _STS2_GENERIC_TYPE_PRIORITY.get(str(item.get("_sts2_type") or ""), 50),
-                str(item.get("name") or ""),
-            ),
-        )
-        exact_cards = [item for item in ordered if item.get("_sts2_type") == "cards"]
-        if exact_cards:
-            # Card effects commonly create a power with the same localized name.
-            # An exact generic query should resolve to the playable card itself.
-            return exact_cards[0]
-        best = ordered[0]
-        if len(ordered) == 1:
-            return best
-        best_priority = _STS2_GENERIC_TYPE_PRIORITY.get(str(best.get("_sts2_type") or ""), 50)
-        next_priority = _STS2_GENERIC_TYPE_PRIORITY.get(str(ordered[1].get("_sts2_type") or ""), 50)
-        if best_priority < 9 and next_priority >= 9:
-            return best
-        return None
+        return min(exact, key=lambda row: _STS2_GENERIC_TYPE_PRIORITY.get(row.get("_sts2_type"), 99))
 
     async def _sts2_icon(self, item: dict[str, Any]) -> bytes | None:
         urls = self._sts2_image_url_candidates(item)
@@ -848,8 +879,43 @@ class Sts2StatsPlugin(Star):
             except Exception as e:
                 logger.warning(f"[sts2_stats] 胜率数据拉取失败: {e}")
                 item["_sts2_winrate_error"] = True
+        if type_key == "characters" and item.get("starting_relics"):
+            try:
+                relics = await self._sts2_client().fetch_list("relics")
+                index = {_sts2_relic_floor_key(r["id"]): r for r in relics}
+                keys = item["starting_relics"]
+                first = index.get(_sts2_relic_floor_key(keys[0]))
+                item = dict(item, starting_relics=[
+                    index.get(_sts2_relic_floor_key(k), {}).get("name") or k for k in keys
+                ])
+                if first:
+                    item["_relic_icon"] = await self._sts2_icon(first)
+            except Exception as exc:
+                logger.debug(f"初始遗物名称暂不可用: {exc!r}")
+        if type_key == "monsters":
+            names = {x.strip().lower().replace(" ","_") for move in item.get("moves") or []
+                     if isinstance(move,dict) for x in (move.get("intent") or "").split("+")}
+            ids = sorted(names & set("attack defend buff card_debuff debuff death_blow debuff_strong escape heal sleep status stun summon unknown".split()))
+            if ids:
+                try:
+                    icons = await asyncio.wait_for(self._sts2_icons([
+                        dict(id="intent_"+k,image_url=f"/static/images/intents/{k}.png") for k in ids
+                    ]), timeout=6)
+                    item = dict(item,_intent_icons=dict(zip(ids,icons)))
+                except Exception as exc:
+                    logger.debug(f"意图图标暂不可用: {exc!r}")
+        if type_key == "events":
+            client = self._sts2_client()
+            item = dict(item, _spirenet=client.ai.data)
+            try:
+                data = await client.entity_metrics("events", bracket="a10")
+                item["_event_stats"] = [
+                    r for r in data.get("rows", []) if r.get("event")==item.get("id")
+                ]
+            except Exception as exc:
+                logger.warning(f"事件统计暂不可用: {exc!r}")
         icon = await self._sts2_icon(item)
-        if type_key in {"cards", "relics"}:
+        if type_key in {"cards", "relics", "potions", "characters"}:
             item = dict(item, _spirenet=self._sts2_client().ai.data)
         return await asyncio.to_thread(render_sts2_detail, item, type_key, icon)
 
@@ -865,6 +931,8 @@ class Sts2StatsPlugin(Star):
         query: str,
         type_key: str | None,
     ) -> tuple[dict[str, Any] | None, list[dict[str, Any]], int]:
+        if type_key in (None, "characters") and (character := self._resolve_sts2_character(query)):
+            query, type_key = character[0], "characters"
         results = await self._sts2_client().search(
             query,
             type_key=type_key,
@@ -935,8 +1003,9 @@ class Sts2StatsPlugin(Star):
             yield event.plain_result("数据源暂时无法访问，请稍后再试。")
             return
         try:
-            pngs = [await self._sts2_render_detail_png(item) for item in items]
-            bundle = await asyncio.to_thread(render_sts2_detail_bundle, pngs)
+            party = party_items(items, self._sts2_client().ai.data)
+            pngs = [] if party else [await self._sts2_render_detail_png(item) for item in items]
+            bundle = await asyncio.to_thread(render_sts2_detail_bundle, pngs, items, self._sts2_client().ai.data)
             path = STS2_IMAGES_DIR / "sts2_detail_bundle.png"
             await save_png(path, bundle)
         except Exception as e:
@@ -1010,7 +1079,8 @@ class Sts2StatsPlugin(Star):
             scope = "查询" if type_key is None else STS2_ENTITY_TYPES[type_key]["label"]
             yield event.plain_result(f"用法：/尖塔{scope} <关键词>")
             return
-        if type_key == "characters" and (character := self._resolve_sts2_character(query)):
+        if type_key in (None, "characters") and (character := self._resolve_sts2_character(query)):
+            type_key = "characters"
             query = character[0]
         multi_queries = self._sts2_multi_queries(query)
         if multi_queries:
@@ -1086,7 +1156,7 @@ class Sts2StatsPlugin(Star):
             yield event.plain_result(f"未找到「{query}」对应的卡牌或遗物。")
             return
         exact = self._sts2_exact_results(query, results)
-        item = exact[0] if exact else results[0]
+        item = self._sts2_preferred_exact_result(exact) or results[0]
         if len(results) > 1 and not exact:
             shown = results[: self._sts2_max_list_results()]
             pending = getattr(self, "_sts2_pending_choices", None)
@@ -1098,6 +1168,7 @@ class Sts2StatsPlugin(Star):
                 "created_at": time.time(),
                 "query": query,
                 "items": shown,
+                "winrate": True,
             }
             icon_map: dict[str, bytes | None] = {}
             for idx, row in enumerate(shown):
@@ -1107,6 +1178,11 @@ class Sts2StatsPlugin(Star):
             await save_png(path, png)
             yield event.chain_result([Comp.Image.fromFileSystem(str(path))])
             return
+        async for ret in self._sts2_send_winrate(event, item):
+            yield ret
+
+    async def _sts2_send_winrate(self, event, item):
+        client = self._sts2_client()
         try:
             type_key = str(item.get("_sts2_type"))
             stats = await client.winrate_summary(
@@ -1118,9 +1194,13 @@ class Sts2StatsPlugin(Star):
             logger.error(f"[sts2_stats] 胜率数据拉取失败: {e}", exc_info=True)
             yield event.plain_result("胜率数据暂时无法访问，请稍后再试。")
             return
+        try:
+            icon = await self._sts2_icon(item)
+        except Exception:
+            icon = None
         png = await asyncio.to_thread(
             render_sts2_winrate,
-            item=item,
+            item=dict(item, _win_icon=icon, _spirenet=client.ai.data),
             type_label=str(item.get("_sts2_type_label") or ""),
             stats=stats,
         )
@@ -1137,6 +1217,9 @@ class Sts2StatsPlugin(Star):
     def _sts2_is_ancient_source_relic(self, relic: dict[str, Any], source: str) -> bool:
         relic_id = str(relic.get("id") or "").upper()
         return self._sts2_is_ancient_relic(relic) and _ANCIENT_RELIC_SOURCE_BY_ID.get(relic_id) == source
+
+    async def _comparison_portraits(self):
+        return await asyncio.gather(*(self._sts2_character_icon(k) for k,_ in _STS2_CHARACTER_ORDER))
 
     async def _sts2_character_icon(self, character: str) -> bytes | None:
         try:
@@ -1165,6 +1248,7 @@ class Sts2StatsPlugin(Star):
         scope_label: str,
         scope_slug: str,
         predicate,
+        view=None,
     ):
         try:
             relics = await self._sts2_client().fetch_list("relics")
@@ -1224,7 +1308,6 @@ class Sts2StatsPlugin(Star):
                 reverse=reverse,
             )
             total_rows = len(rows)
-            rows = rows[:limit]
             if rows:
                 table_specs.append({
                     "character": character,
@@ -1248,79 +1331,26 @@ class Sts2StatsPlugin(Star):
             eid: icon
             for eid, icon in zip(used_ids, relic_icons)
         }
-        character_icons = await asyncio.gather(
-            *(self._sts2_character_icon(str(spec["character"])) for spec in table_specs),
-            return_exceptions=True,
-        )
+        modes = (view,) if view else ("compare", "tiers")
+        images = []
+        for mode in modes:
+            if mode == "tiers":
+                rows = _aggregate_relic_rows(table_specs, icon_by_id, reverse, limit)
+                bundle = await asyncio.to_thread(
+                    render_sts2_card_power_table, title=command, character_label=relic_scope,
+                    rows=rows, ascension_label="A10 · 单人", subtitle="先古遗物总体胜率",
+                    footnote=f"Spire Codex   ·   六角色合并，单角色不足 {min_picks} 次的样本不计入总体")
 
-        images: list[bytes] = []
-        for spec, character_icon in zip(table_specs, character_icons):
-            rows = spec["rows"]
-            for row in rows:
-                row["icon"] = icon_by_id.get(str(row["id"]))
-            footnote = (
-                "数据来源：Spire Codex runs/metrics/relics"
-                f"?bracket=solo:a10&character={spec['metric_character']}；"
-                f"仅统计{spec['character_label']}单人存档"
-            )
-            if spec["total_rows"] > len(rows):
-                footnote = f"{footnote}；符合条件 {spec['total_rows']} 个，显示前 {len(rows)} 个"
             else:
-                footnote = f"{footnote}；共 {len(rows)} 个"
-            icon = character_icon if isinstance(character_icon, bytes) else None
-            images.append(await asyncio.to_thread(
-                render_sts2_card_power_table,
-                title=command,
-                character_label=f"{spec['character_label']} · {relic_scope}",
-                rows=rows,
-                ascension_label="A10 · SOLO单人样本",
-                subtitle=f"{relic_scope}遗物胜率排行",
-                footnote=footnote,
-                title_icon=icon,
-            ))
-
-        bundle = await asyncio.to_thread(render_sts2_power_table_bundle, images, direction="grid")
-        path = STS2_IMAGES_DIR / f"sts2_{scope_slug}_power_table.png"
-        await save_png(path, bundle)
-        yield event.chain_result([Comp.Image.fromFileSystem(str(path))])
-
-    async def _sts2_neow_power_table_common(
-        self,
-        event: AstrMessageEvent,
-        *,
-        command: str,
-        reverse: bool,
-    ):
-        async for ret in self._sts2_character_relic_power_table_common(
-            event,
-            command=command,
-            reverse=reverse,
-            relic_scope="涅奥",
-            scope_label="涅奥初始",
-            scope_slug="neow",
-            predicate=self._sts2_is_neow_relic,
-        ):
-            yield ret
-
-    async def _sts2_ancient_relic_power_table_common(
-        self,
-        event: AstrMessageEvent,
-        *,
-        command: str,
-        reverse: bool,
-        source: str,
-        source_label: str,
-    ):
-        async for ret in self._sts2_character_relic_power_table_common(
-            event,
-            command=command,
-            reverse=reverse,
-            relic_scope=source_label,
-            scope_label=source_label,
-            scope_slug=f"ancient_{source}",
-            predicate=lambda relic: self._sts2_is_ancient_source_relic(relic, source),
-        ):
-            yield ret
+                bundle = await asyncio.to_thread(
+                    render_relic_comparison, relic_scope, _STS2_CHARACTER_ORDER, table_specs,
+                    icon_by_id, reverse, min_picks, limit, portraits=await self._comparison_portraits(),
+                )
+            suffix = "_tiers" if mode=="tiers" else ""
+            path = STS2_IMAGES_DIR / f"sts2_{scope_slug}{suffix}_power_table.png"
+            await save_png(path, bundle)
+            images.append(Comp.Image.fromFileSystem(str(path)))
+        yield event.chain_result(images)
 
     @filter.command("尖塔胜率")
     async def sts2_winrate(self, event: AstrMessageEvent, arg_text: str = ""):
@@ -1347,6 +1377,7 @@ class Sts2StatsPlugin(Star):
             yield event.plain_result(msg)
             return
         arg = self._sts2_full_arg_text(event, command, arg_text)
+        arg, view = _ranking_view(arg)
         resolved = self._resolve_sts2_power_scope(arg)
         if not resolved:
             characters = "|".join(label for _, label in _STS2_CHARACTER_ORDER)
@@ -1359,18 +1390,19 @@ class Sts2StatsPlugin(Star):
             )
             return
         if scope == "ancient_source":
-            if character == "neow":
-                async for ret in self._sts2_neow_power_table_common(event, command=command, reverse=reverse):
-                    yield ret
-                return
-            async for ret in self._sts2_ancient_relic_power_table_common(
-                event,
-                command=command,
-                reverse=reverse,
-                source=str(character),
-                source_label=label,
-            ):
+            catalog = self._sts2_client().ai.data.get("ancients", {})
+            def matches(relic):
+                key = str(relic.get("id") or "").upper()
+                source = catalog.get(key, {}).get("source") or _ANCIENT_RELIC_SOURCE_BY_ID.get(key)
+                return self._sts2_is_ancient_relic(relic) and source == character
+            async for ret in self._sts2_character_relic_power_table_common(
+                event, command=command, reverse=reverse, relic_scope=label,
+                scope_label=label, scope_slug="neow" if character=="neow" else f"ancient_{character}",
+                predicate=matches, view=view):
                 yield ret
+            return
+        if view:
+            yield event.plain_result("视图参数仅用于指定先古，例如 /从夯到拉 涅奥")
             return
         entity_type = "relics" if scope == "relics" else "cards"
         metric_character = self._sts2_metric_character(character) if scope == "character" else None
@@ -1399,7 +1431,7 @@ class Sts2StatsPlugin(Star):
                 for r in entities
             }
             subtitle = "遗物胜率排行"
-            ascension_label = "A10 · SOLO单人样本"
+            ascension_label = "A10 · 单人"
             footnote = "数据来源：Spire Codex runs/metrics/relics?bracket=solo:a10；仅统计单人存档"
         elif scope == "multiplayer":
             entity_map = {
@@ -1408,7 +1440,7 @@ class Sts2StatsPlugin(Star):
                 if self._sts2_is_multiplayer_card(c)
             }
             subtitle = "多人卡牌胜率排行"
-            ascension_label = "A10 · P2双人样本"
+            ascension_label = "A10 · 双人"
             footnote = "数据来源：Spire Codex runs/metrics/cards?bracket=2p:a10；仅统计双人存档"
         elif scope in {"common", "colorless", "curse"}:
             if scope == "common":
@@ -1428,7 +1460,7 @@ class Sts2StatsPlugin(Star):
                 for c in entities
                 if predicate(c)
             }
-            ascension_label = "A10 · SOLO单人样本"
+            ascension_label = "A10 · 单人"
         else:
             entity_map = {
                 str(c.get("id")): c
@@ -1436,7 +1468,7 @@ class Sts2StatsPlugin(Star):
                 if c.get("color") == character and not self._sts2_is_common_card(c)
             }
             subtitle = "角色卡牌胜率排行"
-            ascension_label = "A10 · SOLO单人样本"
+            ascension_label = "A10 · 单人"
             footnote = (
                 "数据来源：Spire Codex runs/metrics/cards"
                 f"?bracket=solo:a10&character={metric_character}；"
@@ -1606,6 +1638,11 @@ class Sts2StatsPlugin(Star):
         items = state.get("items") or []
         if idx < 0 or idx >= len(items):
             yield event.plain_result(f"序号超出范围，请输入 1-{len(items)}。")
+            return
+        if state.get("winrate"):
+            pending.pop(key, None)
+            async for ret in self._sts2_send_winrate(event, items[idx]):
+                yield ret
             return
         if "multi_items" in state:
             pending.pop(key, None)
